@@ -1,0 +1,18 @@
+{
+    admin off
+    auto_https disable_redirects
+}
+
+openalgo.local {
+    bind 127.0.0.1
+    tls internal
+
+    @marketWebSocket path /ws /ws/*
+    handle @marketWebSocket {
+        reverse_proxy 127.0.0.1:8765
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:5000
+    }
+}

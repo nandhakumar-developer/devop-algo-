@@ -1,0 +1,7 @@
+{
+  "name": "openalgo-local",
+  "private": true,
+  "scripts": {
+    "start": "powershell.exe -NoProfile -File scripts/start-local.ps1"
+  }
+}

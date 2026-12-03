@@ -1,0 +1,3449 @@
+# Changelog
+
+All notable changes to OpenAlgo will be documented in this file.
+
+Each release adds a stanza here summarising what changed and who contributed.
+The full notes for a release, with commit SHAs and the reasoning behind each
+fix, live in [docs/releases](releases/).
+
+## [2.0.3.6] - 2026-11-26
+
+### OpenScript Timeframes and Sandbox Charges Release
+
+22 commits since 2.0.3.5, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.6-released.md](releases/version-2.0.3.6-released.md).
+Run `cd upgrade && uv run migrate_all.py`: it adds the sandbox charge columns
+(see Upgrade notes below).
+
+### Highlights
+
+- Sandbox fills pay brokerage and statutory charges, with a brokerage plan per
+  segment, a calculator and a charges API (#2496).
+- OpenScript reads any minute timeframe on `/trading` and in backtests, with
+  intraday candles counted from the session open (`openalgo-script` and
+  `openscript` 0.9.0).
+- The pinned OpenAlgo Python SDK moves from 2.3.0 to 2.4.1.
+- openalgo-charts 2.7.5 with Pivot Points Standard on every chart.
+- The watchlist shows the price change by default (#2276).
+- Weekly and monthly charts load for brokers without native weekly or monthly
+  history (#2443).
+- Broker fixes for Flattrade, 5paisa XTS, Zerodha and SL-M stop orders on
+  Shoonya, Flattrade and Firstock.
+
+### Added
+
+- OpenScript studies and strategies on `/trading` read any minute timeframe,
+  coarser or finer than the chart: fifteen, twenty five and three minutes on a
+  ten minute chart, where only whole multiples (twenty, thirty, forty) were
+  allowed before. `openalgo-script` 0.9.0 builds those from finer bars the
+  terminal's bars provider serves. The script settings dialog now offers every
+  intraday interval on an intraday chart. Backtests fetch the finer bars a
+  strategy needs before the run, and a backtest can now read another
+  instrument with `req.symbol`. A strategy deployed to run on the server still
+  reads whole multiples only, and says so when it starts.
+
+### Changed
+
+- OpenScript intraday timeframe reads now start at the session open. A 60
+  minute `req.timeframe` read on NSE ran 09:15 to 09:30 and then 09:30 to 10:30;
+  it now runs 09:15 to 10:15, as the broker's own hourly candles do, and so do
+  30 and 10 minute reads. Studies using those reads redraw after the update.
+
+- Sandbox trades now pay brokerage and statutory charges. Each fill is charged
+  brokerage under your own plan, plus STT or CTT, exchange transaction charges,
+  SEBI fees, stamp duty and GST at the published rates. The charge is taken from
+  the available balance when the order fills, so sandbox funds and results will
+  be lower than before for the same trades. P&L is still shown before charges,
+  with the charges beside it.
+- `/sandbox/commissions`: set the brokerage for each segment (an amount per
+  executed order, a percentage of the trade value, or the lower of the two) and
+  switch charges on or off. Defaults: delivery 20 or 2.5%, intraday 20 or 0.1%,
+  futures 20 or 0.03%, options 20 per order. The same page has a transaction
+  cost report by trade, segment and day, with a CSV export.
+- `/sandbox/calculator`: a brokerage calculator. Enter a buy price, a sell price
+  and a quantity for any segment and exchange, and see every charge, the points
+  to breakeven and the net P&L. Its lines are the ones a published brokerage
+  calculator shows for the same trade: 117 trades were read from one and are
+  kept as a test (103 match on every line, 8 are one paisa apart on an exact
+  half paisa, and 6 are NSE currency futures, where that calculator leaves the
+  investor protection levy out of its own total).
+- A broker on the Indian exchanges is shown the Indian plan and calculator, and
+  a crypto venue is shown the crypto ones (as a venue fee and a fee calculator).
+  The two are never shown together.
+- `POST /api/v1/charges`: the charges for one order before it is placed, laid out
+  as total, brokerage, taxes and other charges. It is in the API playground and
+  documented under `docs/api/account-services/charges.md`.
+- `/sandbox/mypnl` shows today's and lifetime charges and the net figures, and a
+  charges column on the day-wise and trade tables. The day-wise and trades CSV
+  exports gain charges columns at the end.
+- **Pivot Points Standard on every chart.** `/trading`, Historify and the
+  strategy charts now use openalgo-charts 2.7.5 (from 2.7.3). Its 2.7.4
+  release adds one study and takes the built-in indicators to 113. The
+  study draws the pivot with up to five support and resistance pairs,
+  worked out from the last finished period. Choose the type (Traditional,
+  Fibonacci, Woodie, Classic, DeMark or Camarilla) and the period: daily,
+  weekly, monthly, quarterly, yearly, or
+  Auto, which takes the previous session on a chart of 15 minutes or less,
+  the previous week on other intraday charts, the previous month on a daily
+  chart and the previous year above that. The fourth and fifth pairs are
+  switched off to begin with, because they sit far from price. The levels
+  come from finished periods only, so they do not move during the session,
+  and nothing is drawn until the chart has loaded two full periods. The AI
+  agent can add the study to a chart as well.
+
+### Upgrade notes
+
+- Charges are on after the upgrade, for new and existing installs. To keep the
+  old behaviour, switch them off on `/sandbox/commissions`.
+- Charges apply from the first sandbox trade after the upgrade. Trades already
+  made are not charged, and no balance is changed by the upgrade itself.
+- Run `cd upgrade && uv run migrate_all.py` as usual. It adds the charge columns
+  to the sandbox database and the default brokerage plan. An install that only
+  restarts gets the same columns at startup.
+- A sandbox balance can now go below zero: a trade that fills with too little
+  cash left to cover its charges still pays them, as a broker's ledger would.
+- Resetting the sandbox from `/sandbox` also puts the brokerage plan back to its
+  defaults.
+- Not charged: depository (DP) charges on a delivery sell; STT on an option that
+  is exercised at expiry (a position settled at expiry pays nothing); a delivery
+  buy and sell on the same day pays delivery rates on both sides; agricultural
+  commodities and NCDEX use the MCX rates for other commodities.
+- Rounding follows a contract note: STT and stamp duty to the nearest rupee,
+  CTT and every other line to the paisa. Each trade is rounded on its own, where
+  a contract note rounds STT and stamp duty once on the day's total, so a day of
+  many small trades can differ from it by a rupee or two.
+- Crypto is charged nothing by default. Every crypto value is zero until a venue
+  fee is entered on `/sandbox/commissions`, and nothing is added to that fee.
+  One fee applies to every executed order: maker and taker rates are not told
+  apart.
+
+### Changed
+
+- The timezone list on `/trading`, in the clock menu on the bottom bar and in
+  Chart settings, grows from 14 zones to 30. Every zone listed before is still
+  there, and the clock menu still finds any other zone by name.
+- A custom chart indicator in `strategies/indicators/` whose id is
+  `pivot-points` now replaces the new built-in study on every chart, as any
+  custom id that matches a built-in does. Rename its id if that is not what
+  you want.
+- Not part of this update: openalgo-charts 2.7.4 also adds, to its own
+  packaged menus and toolbar, moving a study to another pane from its
+  right-click menu, a full screen button and a switch between regular and
+  extended hours. OpenAlgo's charts draw their own menus and toolbar, so
+  these do not appear. Full screen is already on the `/trading` toolbar, no
+  broker feed here serves extended hours as a separate series, and moving a
+  study between panes from the menu is not available yet.
+- On the Historify and strategy charts, Chart settings and an indicator's
+  settings can now be moved: drag the form by its title bar to see the
+  candles or the study behind it. It cannot be dragged out of reach, and it
+  opens in the centre again the next time. This comes with openalgo-charts
+  2.7.5. The settings forms on `/trading` are OpenAlgo's own: they still open
+  over the middle of the chart and do not move.
+- Nothing else in openalgo-charts 2.7.5 changes a chart here. Its other two
+  fixes are a chart that now keeps the right-hand gap its host page asked
+  for (no chart in OpenAlgo asks for one, so every chart opens and resets to
+  the same view as before) and a Reset view row on the library's own
+  right-click menu (OpenAlgo's menus already have Reset chart view).
+- The watchlist on `/trading` now opens on four columns: Symbol, Last, Chg and
+  Chg%. Chg is the move from the previous close in price. It was an optional
+  column before, switched off, and easy to miss. A browser that still has the
+  earlier two columns gets Chg added once; a selection you made yourself is
+  left as it was. To hide it, open **Customise columns** (the three dots at
+  the top of the watchlist); that choice is remembered. (#2276)
+- Watchlist prices and moves are shown to the paisa at every size. A price
+  above a thousand used to lose a decimal, so 25,349.65 read 25,349.7 and a
+  move of -2,049.85 read -2,049.8. Currency contracts on CDS and BCD are shown
+  to four decimals. Not changed: an instrument quoted finer than two decimals
+  on any other exchange (some crypto contracts) is still shown to two, so its
+  Chg can read 0.00 while its Chg% shows the move.
+- The watchlist opens a little wider (392 px, it was 340) to hold the extra
+  column, and its narrowest width with the four columns is 342 px. A width you
+  have already dragged it to is kept, unless it is below that.
+- The pinned OpenAlgo Python SDK moves from 2.3.0 to 2.4.1. A Python strategy
+  can now run several strategies on one account, in a backtest or a live
+  session, including two on one symbol. It also adds optional daily limits
+  (trades per day, profit target, order value), an audit record of every live
+  order and custom tearsheets. The SDK's own dependencies are unchanged.
+- Backtest figures for equity change with SDK 2.4.1. A backtest, and the cost
+  figures of a `bt.live` session, now charge the standard brokerage unless you
+  choose another: delivery 2.5 percent of the order value or Rs 20 per
+  executed order, whichever is lower (it was free), and intraday 0.1 percent
+  or Rs 20, whichever is lower (it was 0.03 percent or Rs 20). Futures and
+  options brokerage is as before. This is the brokerage the sandbox plan above
+  starts with, so a backtest and a sandbox run now begin from the same plan.
+  A delivery order of Rs 800 or more pays Rs 23.60 more (Rs 20 and the GST on
+  it), and an intraday order below about Rs 66,667 pays more as well. The
+  trades a backtest takes do not change. The earlier brokerage is still in the
+  SDK as a named preset: the SDK's 2.4.1 changelog gives the argument that
+  selects it.
+- New SDK methods: `client.charges(...)` prices one order through the Charges
+  API above before it is placed, and `client.discord(message)` and
+  `client.slack(message)` send an alert through the webhook saved on
+  `/discord` or `/slack`, while that channel is switched on at `/alerts`.
+- A backtest can now cost MCX options on non-agri commodities and NSE currency
+  futures and options, and the SDK's cost helpers take a quantity in lots.
+  Currency derivatives are backtest-only for now: a `bt.live` session refuses
+  a strategy on CDS or BCD when it starts.
+- Upgrade while no `bt.live` session is running. A live session that 2.3.0
+  saved earlier the same day cannot be resumed by 2.4.0 or later, so start it
+  fresh after the upgrade. A strategy class that holds a nested ABC, Protocol
+  or Flag gets a new version id with SDK 2.4.1, so a restart on the day of
+  the upgrade reports a version change for it.
+- Now refused in a live session: a resting reversal order, and a resting
+  order against a position its stop already closes. Both are stopped before
+  they reach the broker, where both could fill. Use `target=` on the entry, or
+  MARKET orders. A trade closed by the account's daily loss limit now records
+  the exit reason `account_loss_limit` instead of `manual`.
+
+### Fixed
+
+- An OpenScript backtest of a script that reads a finer interval the chart's
+  divides, such as `"15m"` on an hourly chart or `"1m"` on a 5 minute one, now
+  fetches those bars; the read was absent on every bar. The same read drawn on
+  a chart still shows nothing until the next `openalgo-script` release: write
+  the minutes as a bare number (`"15"`) until then, which is fetched.
+- An instrument sitting on its previous close is no longer shown as a gain in
+  the `/trading` watchlist. It read `+0.00%` in green. It now reads `0.00` and
+  `0.00%` with no sign and no colour.
+- Adding a column to the watchlist no longer cuts an instrument's name short
+  beside a whole exchange tag (NIFTY read "NI..." next to NSE_INDEX). The name
+  now gets the room first and the exchange shows where both fit. Hold the
+  pointer over a row for the full name and exchange.
+- On a watchlist long enough to scroll, each column label now sits over its
+  figures. The labels were offset to the right by the width of the scrollbar.
+- A crypto contract looked up before the symbol cache had loaded was valued at
+  1000 times its worth, because that lookup dropped the contract multiplier.
+  Sandbox P&L for such a contract was wrong by the same factor. The multiplier
+  is now carried on that path as it is on the cached one.
+- The AI agent's indicator tools and its chart tools load again. Since the
+  move to SDK 2.3.0 in 2.0.3.5, both were skipped at startup, so the agent
+  could neither compute an indicator nor read or draw on the chart. The SDK
+  had added the Relative Volatility Index (`ta.rvi_volatility`, from SDK
+  2.1.0) and the agent's indicator catalogue did not list it. The catalogue
+  now holds all 128 indicators, the new one included. `ta.rvi` is still the
+  Relative Vigor Index.
+- The indicator docs called the Relative Volatility Index as `ta.rvi(close)`,
+  which raises an error. They now show `ta.rvi_volatility(close)`.
+
+### Broker fixes
+
+- Flattrade: order updates stream from the market data socket instead of
+  polling, and a non-JSON order book reply after the daily rollover now answers
+  Not_Ok instead of raising (#2507, #2386). Pre-open history bars before the
+  calendar's session open are dropped, which had broken older history on
+  Muhurat day (#2482).
+- 5paisa XTS: open positions and trade book fills are read as the XTS v2 docs
+  describe them, so a smart-order exit no longer places a new order; the feed
+  and history share one market data session, so history no longer fails with
+  "Invalid Token" (#2504, #2484); history requests no longer leave gaps between
+  chunks (#2490).
+- Zerodha: holdings count pledged and T1 shares (#2503), and full-mode ticks
+  read open interest from its documented bytes (#2494, #2491).
+- Shoonya, Flattrade and Firstock: an SL-M order, sent as a stop-limit, is
+  priced off its trigger rather than the last price (#2495).
+- Weekly and monthly charts on `/trading` no longer time out for brokers
+  without native weekly or monthly history (#2443, #2384).
+
+### Dependencies
+
+- `openalgo` 2.3.0 to 2.4.1.
+- `openscript` 0.8.1 to 0.9.0.
+- Frontend: `openalgo-charts` 2.7.3 to 2.7.5, `openalgo-script` 0.8.1 to 0.9.0.
+
+### Contributors
+
+- **@marketcalls** - sandbox charges (#2496, #2497), OpenScript 0.9.0, the
+  watchlist (#2276), openalgo-charts and SDK updates, and the release.
+- **@Kalaiviswa** - Flattrade, 5paisa XTS, Zerodha and SL-M fixes (#2507,
+  #2482, #2504, #2503, #2494, #2495), weekly and monthly charts (#2443) and the
+  broker skill refresh (#2483).
+- **@nikitabhagat2307-prog (Nikita Bhagat)** - 5paisa XTS history chunk gaps
+  (#2490).
+
+## [2.0.3.5] - 2026-11-20
+
+### Python SDK 2.3.0 Release
+
+25 commits since 2.0.3.4, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.5-released.md](releases/version-2.0.3.5-released.md).
+No migration is needed.
+
+### Highlights
+
+- The pinned OpenAlgo Python SDK moves from 2.0.5 to 2.3.0.
+- The Pocketful plugin is rebuilt on its new API (#2467).
+- Order update streams for Tradejini, Groww and Sahi (#2477, #2474).
+- AI agent: web fetch, prompt caching for Claude models and search that falls
+  through the other keyed providers.
+- Sandbox feed subscribes no longer sit on the order path (#2192).
+- Broker fixes for Flattrade, Nuvama, Tradesmart, Aliceblue, XTS, Wisdom and
+  iBulls.
+
+### Dependencies
+
+- `openalgo` 2.0.5 to 2.3.0.
+- `litellm` to 1.110.1, with `pydantic` 2.14.3.
+
+### Contributors
+
+- **@marketcalls** - the AI agent work, the broker fixes, the dependency
+  updates and the release.
+- **@Kalaiviswa** - broker order streams and fixes (#2473 to #2480).
+- **@jackiectl2 (Tianlang (Jackie) Chen)** - WebSocket reconnect (#2277).
+- **@samadarsh (Adarsh)** - sandbox feed subscribe (#2192).
+- **@Mystery01092000 (Pranav Tomar)** - scalping partial exit P&L (#2437).
+- **@Mr-Neutr0n** - contributing guide (#2457).
+
+## [2.0.3.4] - 2026-11-17
+
+### Alert Channels and Nuvama Release
+
+32 commits since 2.0.3.3, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.4-released.md](releases/version-2.0.3.4-released.md).
+This release adds two migrations, `migrate_alert_channels.py` and
+`migrate_password_reset_grants.py`, both required. Run `migrate_all.py` and
+restart.
+
+### Highlights
+
+- One Alerts page for Telegram, WhatsApp, Slack and Discord, with Slack and
+  Discord from the API, Flow and MCP (#2435, #2440).
+- The Nuvama broker (#2461).
+- Four security fixes: the live Socket.IO channel, Telegram `/link`, broker
+  postbacks and password resets.
+- Scheduled Flow workflows keep running when the database is busy (#2355,
+  #2326).
+- The Latency Monitor reports orders apart from data calls (#2421, #2286).
+- Elliott wave counts and openalgo-charts 2.7.3 on every chart.
+- Fixes for nine brokers, among them Paytm Money stop orders (#2404) and
+  market price protection for cash symbols ending in CE or PE (#2388).
+
+### Security
+
+- **The live Socket.IO channel needs a signed-in session.** A client with no
+  login could connect and receive live order events, analyzer updates, the
+  signed-in device list, scalping levels and the WhatsApp pairing QR code. A
+  Socket.IO client of your own now needs a signed-in session.
+- **Telegram `/link` checks this instance's API key.** Anyone who found the
+  bot could link a chat by naming a server of their own, then switch between
+  Live and analyzer mode or stop every Python strategy. A chat linked before
+  the API key was last regenerated is asked to send `/link` again.
+- **Broker postbacks need proof of their sender.** Anybody who could reach
+  the server could post a fake fill for Dhan, Fyers, Upstox, Angel One or
+  AliceBlue. Postbacks from those five are refused; their order updates come
+  through the order feed OpenAlgo opens at login. A postback URL registered
+  at those brokers no longer delivers anything. Zerodha's signed postbacks
+  are accepted as before.
+- **A password reset works once and lapses** after 15 minutes (TOTP) or one
+  hour (emailed link). A copy of the reset cookie could set the password a
+  second time. A reset started before the upgrade has to be started again.
+
+### Added
+
+- **Nuvama broker** (#2461): login, funds, master contract, orders, quotes
+  and depth, history, live market data and order status updates. Nuvama's
+  API has no margin calculator. Its order updates had not yet been seen on
+  `/websocket/order` when merged; report it if they do not arrive.
+- **Sahi TOTP keys** (#2441): Login with Sahi opens a short form with one
+  optional field. Type the code your authenticator app shows for a TOTP key,
+  or leave it blank for a Regular key approved in Sahi's API Dashboard.
+- **Alerts page (`/alerts`)**: Telegram, WhatsApp, Slack and Discord on one
+  page. Each channel has a card with how it stands, an on/off switch, a test
+  button and a link to its own setup page, and a grid chooses which orders
+  each channel hears about: orders placed, modified, cancelled, positions
+  closed, basket/split/options orders and GTT orders. The profile menu's
+  Telegram Bot and WhatsApp Bot entries are replaced by one Alerts entry; both
+  pages are a click away from it.
+- **Slack and Discord alerts** through an incoming webhook, set up on `/slack`
+  and `/discord`. Nothing to host and no bot token. The webhook URL is stored
+  encrypted, never shown again, kept out of the logs, and only Slack's or
+  Discord's own webhook URLs are accepted. Alerts can never ping a whole
+  channel (`<!channel>`, `@everyone` and other mentions are shown as text).
+- **`POST /api/v1/slack/notify` and `POST /api/v1/discord/notify`** post a
+  message to the saved webhook, like the Telegram and WhatsApp notify
+  endpoints. Both are in the API Playground. The API can only post; it can
+  never read or replace a webhook.
+- **Chart alerts on `/trading` can go to Slack and Discord** too, chosen per
+  alert next to Telegram and WhatsApp. Both are off for a new alert, and
+  alerts saved before read them as off.
+- **Flow Slack and Discord nodes** (`slackAlert`, `discordAlert`), under
+  Utility next to Telegram and WhatsApp. Each posts its message, with workflow
+  variables filled in, to the webhook saved on `/slack` or `/discord`, under
+  the notify endpoint's rules: nothing is posted unless the channel is
+  switched on at `/alerts`. The post is queued so the workflow never waits on
+  the provider, and a message over the channel's limit (Slack 4000
+  characters, Discord 2000) is shortened to fit rather than lost.
+- **MCP tools `send_slack_alert` and `send_discord_alert`**, beside
+  `send_telegram_alert`, on the local and the remote MCP server. They call the
+  notify endpoints, so the same rules and the 30-a-minute limit apply, and
+  read-only mode drops them. The Python SDK has no Slack or Discord method
+  yet; call the endpoints directly until it does.
+
+### Changed
+
+- Remote MCP: the `read:account` scope also allows the two new alert tools,
+  as it already allowed `send_telegram_alert`, and the consent screen now
+  says so ("Send alerts to your own Telegram, and to the Slack and Discord
+  channels you switched on"). A client you approved for `read:account` can
+  post to a Slack or Discord channel you have switched on, which other people
+  may read. They still need no `write:orders`, which stays about orders.
+
+- Alerts are event driven end to end: one subscriber raises an alert per order
+  event, only when a channel wants it, and hands it to each routed channel.
+  Every channel queues its send on its own pool, so a slow or failing channel
+  never delays another. Telegram and WhatsApp alerts are unchanged for an
+  install that never opens `/alerts`: both stay on with every order type, the
+  messages are word for word the same, and their own rules (bot running,
+  device paired) still apply.
+- GTT alerts on WhatsApp now say what happened: the symbol, the trigger
+  prices, the trigger id and, when a GTT fires, the order it placed. They
+  used to show only "Order Update" and the time. Slack and Discord get the
+  same; Telegram's GTT alerts are unchanged.
+- Upgrade: one migration, `migrate_alert_channels.py`, adds the
+  `alert_channels` table (no rows are written). `migrate_all.py` runs it, and
+  the app also creates the table at startup. It and
+  `migrate_password_reset_grants.py` are now required migrations: if either
+  fails, `migrate_all.py` reports the failure and exits non-zero instead of
+  calling it a warning.
+
+- **The Latency Monitor (`/logs/latency`) shows one group of endpoints at a
+  time.** Buttons at the top choose between Orders, Account and books,
+  Market data, Options, Symbols and settings, Tools and alerts, and All
+  calls, each with how many calls it holds. The page opens on Orders, and
+  every figure, the broker table, the recent list and the CSV export are for
+  the chosen group only. A new By Endpoint table lists each endpoint of the
+  group on its own, so history is no longer averaged into quotes, or either
+  into orders. What changes for you:
+  - The numbers under Orders will differ from what the page showed before,
+    usually lower in count. They were not order figures before.
+  - The Excellent, Good, Acceptable and Slow ratings and the under 150 ms
+    figure are shown for Orders only. A history call that takes a second is
+    not rated as a slow order.
+  - The latency distribution now counts every recorded order. It used to
+    count the 100 most recent calls of any kind.
+  - Orders are kept for all time and other calls for 7 days, so the groups
+    cover different spans. Each group says which on its first card.
+  - Not measured, as before: the time to an exchange fill, and anything
+    outside the OpenAlgo API such as signing in.
+- **openalgo-charts 2.7.3 on every chart.** A correctness release. What you
+  can see on `/trading`:
+  - With an instrument's tick size known, the price axis labels only prices
+    the instrument trades at, so a tight range no longer prints a price twice
+    or a price between ticks. A logarithmic axis fits when a visible low is
+    zero or below, and dragging it zooms instead of collapsing the chart.
+  - A chart alert judges the bars a history refresh adds, so a crossing that
+    lands during a refresh now fires.
+  - A failed order book read leaves the chart's order lines in place instead
+    of clearing them, and cancelling an order from its line checks the
+    broker's answer, as modifying already did.
+  - A study **Timeframe** the chart's own bars do not divide into, such as 5
+    minutes on a 3-minute chart, is refused with a message when the study
+    cannot fetch that timeframe's history. It used to be drawn from buckets
+    of the wrong length. CPR draws no levels from a partly loaded first
+    period, KAMA steps over a missing value and HalfTrend starts from the
+    first complete bar.
+  - Renko on a decimal box size, point and figure reversals and Kagi line
+    thickness are corrected, so those charts can differ from before where
+    they were wrong. TPO and volume profile rows hold the same number of
+    ticks each, so the point of control no longer moves on a decimal row.
+  - A chart with many studies updates faster: fills paint only the bars in
+    view.
+- `/trading`, Historify and every other chart now use openalgo-charts 2.7.3
+  (from 2.6.9). The drawing tool icons on the `/trading` rail are redrawn:
+  each one shows its drawing the way the chart shows it when selected, with an
+  open ring at every point you place, so a trend line has a ring at each end
+  and the channels, patterns, positions, Fibonacci and Gann tools show their
+  anchors too. The brush, highlighter, measure, text, note and arrow tools
+  get icons of their own. Indicators, chart types and existing custom
+  indicators work as before.
+- **Elliott waves on `/trading`.** The Patterns group of the drawing rail has
+  an Elliott waves section with five counts: impulse, correction, and three
+  new ones, triangle, double combination and triple combination. Each count
+  starts at its origin, point 0, where the first wave starts: click the origin
+  first, then the end of each wave. The origin has no label, and the waves
+  are numbered from the second point, as a count is read: (1) to (5) on an
+  impulse, (A) to (C) on a correction, (A) to (E) on a triangle, (W) (X) (Y)
+  and (W) (X) (Y) (X) (Z) on the combinations. Each label is centred over its
+  point, above a peak and below a trough, and a count is drawn as you place
+  it, so the second click already shows wave (1). Each count's icon names its
+  first and last wave. An impulse or correction you drew before this upgrade
+  loads with its waves labelled (1) to (5) or (A) to (C) and its origin on the
+  end of the first wave, so that wave is not drawn; drag that point away to
+  draw it. Counts are labelled in the Intermediate degree, in parentheses;
+  the terminal has no control yet for choosing another degree or a plain or
+  circled label style.
+
+### Fixed
+
+- **MCP `get_quote` and `get_expiry_dates` for SENSEX, BANKEX and NIFTY.**
+  Asked for an index without naming an exchange, `get_quote` looked on NSE
+  and failed ("Symbol 'SENSEX' not found for exchange 'NSE'"; NIFTY failed
+  the same way), and `get_expiry_dates` looked on NFO and found no SENSEX
+  expiries. An index now uses its index exchange (`BSE_INDEX` or
+  `NSE_INDEX`) and the BSE indices' expiries come from `BFO`. An exchange
+  the assistant names is still used as given, and every other symbol keeps
+  the NSE and NFO defaults.
+- **Latency Monitor counting every API call as an order** (#2421, #2286). The
+  page at `/logs/latency` put every recorded call into one set of figures and
+  called them orders. A chart or a scanner makes hundreds of history calls
+  for each order, so those decided the average, the P99 and the share under
+  150 ms: an install that had never placed an order through the API could
+  read "2,607 orders tracked". See **Changed** for what the page does now.
+- **Latency of options orders deleted after a week.** Order latency is kept
+  for good and everything else for 7 days. Options orders and options
+  multi-leg orders were recorded under names the keep list did not have, so
+  their records went with the data calls. They are kept now, and records
+  from the last week that are still there are counted as the orders they are.
+  Records already deleted cannot be brought back.
+- **Scheduled Flow workflows stopping until OpenAlgo was restarted** (#2355,
+  #2326). Every scheduled workflow could stop at the same moment and stay
+  stopped: the Flow page still showed them Active, switching one off and on
+  again logged "Added job", and nothing ran until a restart. An exit workflow
+  that should have closed an open position was among the ones that did not
+  run. Two faults made it:
+  - A workflow run kept the database locked for writing for as long as it ran.
+    A run that took more than 15 seconds, or a workflow running every few
+    seconds, made every other write to `openalgo.db` fail with "database is
+    locked", including other workflows recording their own runs. A run now
+    holds nothing while it works.
+  - One of the writes that failed was the scheduler saving a workflow's next
+    run time, and that single failure ended the scheduler. It now keeps the
+    schedule in memory, keeps running every workflow on time, each run once,
+    and saves when the database allows. A stopped scheduler is also started
+    again the next time a workflow is activated.
+  The Historify download scheduler had the same weakness and has the same
+  protection. Nothing to configure. If you restarted OpenAlgo to work around
+  this, you no longer need to. One thing is unchanged: a run that cannot
+  record itself because the database is busy is still skipped and logged, not
+  run without a record.
+- **`upgrade/rotate_pepper.py` on an install with its own `FERNET_SALT`.**
+  It derived the encryption key with the legacy static salt, so on any
+  install that has a per-install salt (every install started since that salt
+  was introduced) it could decrypt none of the broker tokens, API keys, TOTP
+  secrets, broker keys or webhooks. It still wrote the new pepper to `.env`,
+  leaving them all unreadable, and encrypted a TOTP secret a second time. It
+  now uses the install's own salt, the same rule as the app. If you ran it on
+  such an install, the database backup it made
+  (`db/backups/openalgo.db.before-rotate-pepper-<time>`) still holds the data
+  under the old pepper; restoring it also needs the old `API_KEY_PEPPER` back
+  in `.env`.
+- **Market price protection for cash symbols ending in CE or PE** (#2388,
+  #2446). 91 NSE and BSE equities, RELIANCE and BAJFINANCE among them, got the
+  options slab, so a MARKET BUY on RELIANCE went 1% above the last price
+  instead of 0.5%. A symbol is an option only with the full option shape.
+- **Paytm Money stop orders** (#2404). SL and SL-M were sent as MARKET with no
+  trigger, so a protective stop executed at once. They now carry their
+  trigger, and one without a valid trigger is refused before sending.
+- **Paytm Money cancels** (#2374). Only an order whose status read exactly
+  "Pending" could be cancelled; open, trigger pending and modified orders
+  were left working with no error. They are cancelled now.
+- **Tradejini refusals** (#2385, #2444) were reported as "Order Placed ...
+  Order ID: None". They now return Tradejini's reason.
+- **Fyers history** (#2422, #2438). An empty period no longer costs about 13
+  seconds and four requests, and a real error is no longer an empty result.
+- **Flattrade and Kotak margins** (#2156, #2436, #2439) report the basket's
+  own margin, without margin already used by the account, and a basket with
+  a failed or unknown leg returns an error instead of pricing the rest.
+- **Samco, 5paisa and HDFC Sky live data** (#2397): follow-ups to the
+  2.0.3.3 feed fixes. 5paisa's memory no longer grows with unsubscribed
+  instruments, and HDFC Sky sends subscribe and unsubscribe in order.
+- **Order tickets after an in-app broker login** (#2417, #2423). After a
+  login on OpenAlgo's own broker login page (5paisa, Angel One, mStock,
+  Tradejini, INDmoney, Firstock, Nubra, Motilal Oswal, Kotak, Definedge,
+  Samco), Place Order stayed disabled until a reload.
+- **`/api/v1/instruments`** (#2406) is served from the symbol cache: about
+  90,000 NFO rows in 0.07 s where they took 1.26 s.
+- **Broker Configuration in dark mode**: the open broker list was white with
+  near-white names.
+
+### Documentation
+
+- The `/python` resource limits guide is rewritten from measurements: 512 MB
+  is the practical minimum memory for a strategy that imports the SDK, and a
+  strategy that uses up its CPU budget is ended with nothing in its log.
+- The Docker guides no longer say `.env` is mounted read-only (#1921).
+
+### Dependencies
+
+- `dnspython` 2.9.0 to 2.9.2 (GHSA-vvf4-9x63-8xvv, high): a crafted zone file
+  could use up memory and CPU. Nothing in OpenAlgo imports dnspython or reads
+  zone files; it comes with the email-validator package and, on the eventlet
+  web server, looks up the broker hosts. Both were checked on 2.9.2.
+- `tornado` 6.6 to 6.6.1 (GHSA-5cjw-f85j-cv6r, low): an open redirect through
+  a path starting with three slashes. OpenAlgo does not import tornado or
+  serve HTTP with it; it is installed for the Jupyter kernel packages. A
+  kernel was started and ran code on 6.6.1.
+- `soupsieve` to 4.1 (GHSA-mmhr-3c5m-f64f and GHSA-6655-6qjp-jx7x, high;
+  GHSA-7g44-g9rc-x53w and GHSA-4j63-6c4x-wfg4, medium): a crafted CSS selector
+  or page could take a very long time to match. Nothing in OpenAlgo imports
+  it; it comes with the portfolio statistics library, through yfinance and
+  beautifulsoup4. It was 2.9.1 in `uv.lock` and not listed in the
+  requirements files at all, so an Ubuntu server updated with `update.sh`
+  kept whichever version it already had. It is now pinned in both, and the
+  next update installs 4.1.
+- No behaviour change is expected from any of the three.
+- `openalgo-charts` 2.6.9 to 2.7.3 (frontend).
+- The pinned `openalgo` Python SDK remains 2.0.5. It has no Slack or Discord
+  method yet; call the notify endpoints directly until it does.
+
+### Contributors
+
+- **@marketcalls** - the Alerts page with Slack and Discord (#2435, #2440),
+  the four security fixes, scheduled Flow workflows (#2355, #2326), the
+  Latency Monitor groups (#2421, #2286), openalgo-charts 2.7.0 to 2.7.3 with
+  the Elliott waves, the MCP index fix, the `rotate_pepper.py` fix, the
+  dependency updates, the dark mode fix, the documentation and the release.
+- **@Kalaiviswa** - the Nuvama broker (#2461), market price protection for
+  cash symbols (#2388, #2446), Tradejini refusals (#2385, #2444), Sahi TOTP
+  keys (#2441), Fyers history (#2422, #2438), Flattrade and Kotak margins
+  (#2156, #2436, #2439), order tickets after an in-app login (#2417, #2423)
+  and the Samco, 5paisa and HDFC Sky live data follow-ups (#2397).
+- **@Mystery01092000 (Pranav Tomar)** - Paytm Money stop orders (#2404) and
+  the faster instruments endpoint (#2406).
+- **@raghav-iit (Raghav Verma)** - Paytm Money cancels (#2374).
+- **@santhiprakash (Santhi Prakash)** - the Docker records without read-only
+  `.env` mounts (#1921).
+
+## [2.0.3.3] - 2026-11-06
+
+### Broker Keys and Live Data Release
+
+20 commits since 2.0.3.2, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.3-released.md](releases/version-2.0.3.3-released.md).
+This release adds one migration, `migrate_broker_keys.py`, and extends
+`migrate_strategy_module.py`. Run `migrate_all.py` and restart.
+
+### Highlights
+
+- Save broker keys in OpenAlgo, on OpenAlgo Desktop's screens, and log in to
+  one broker at a time (#2337).
+- Broker logins that only OpenAlgo can start, and sign-outs that reach every
+  device.
+- A Live strategy run trades only at the broker it started on.
+- Live data fixes for fifteen broker feeds.
+- Corrected Shoonya day-end candles (#2343) and Historify older history
+  (#2310).
+- The AI agent works again on LiteLLM 1.106.6.
+
+### Broker keys, one broker at a time
+
+- **Select Broker (`/broker`)** shows a card for each broker, with search,
+  status and the buttons Login with, Configure, Edit keys and Open Dashboard.
+  **Broker Configuration (`/broker/config`)** takes each broker's keys, names
+  each field the way that broker does, and masks what is saved. These are the
+  same screens as OpenAlgo Desktop.
+- **`.env` comes first.** The broker named in `.env` always logs in with the
+  `.env` keys, and saving its keys on Broker Configuration writes `.env`. Keys
+  for every other broker are stored encrypted in OpenAlgo. Installs that log
+  in from `.env` need to do nothing.
+- **One broker at a time.** Logging in to another broker asks first, and the
+  old session ends on every device only when the new login is stored. A
+  failed or abandoned login leaves the old broker connected. The switch is
+  refused while the current or last broker still runs Live automation: a Live
+  strategy module run, a Live OpenScript run, or outside analyzer mode a
+  Python strategy or scalping protection.
+- **A Live strategy run trades only at its own broker.** It records the broker
+  and, where the broker names one, the account it started on, and sends every
+  order, cancel and status check there. Before, an exit could go to whichever
+  broker was logged in when it fired.
+- **New installs.** A fresh download runs with `uv run app.py` alone: the
+  first start writes `.env` with fresh security keys and no broker. The
+  installers no longer ask for a broker, keys or redirect URL, and offer
+  fail2ban for SSH (default No). Docker Compose refuses to start without
+  `.env` instead of creating a folder named `.env`.
+
+### Security
+
+- A broker's answer completes a login only if this OpenAlgo started it, once,
+  within ten minutes. Before, any broker request token that reached OpenAlgo
+  while you were signed in completed a login.
+- An answer posted to the CompositEdge or RMoney login page could sign the
+  poster in to OpenAlgo with no password. It now completes nothing unless
+  OpenAlgo started that login.
+- Zerodha, Upstox and Paytm Money now send and require a login check, as
+  Fyers, Pocketful, CompositEdge, RMoney and IIFL Capital already did.
+- The account comes only from the broker's own answer. A Dhan login is refused
+  for another account than the configured client ID, or when Dhan does not
+  report the account. An RMoney or CompositEdge login is refused when the
+  account is not your market data keys' account.
+- Logging out, changing or resetting your password, and switching broker end
+  the sign-in on your other devices too, and a copied login cookie stops
+  working.
+- `follow-redirects` 1.16.2 in the frontend, for advisory
+  GHSA-mrwp-f3q8-3g9p.
+
+### Live data
+
+A field a broker's feed does not carry is now left out instead of being sent
+as 0. A client that computed change against a previous close of 0 showed the
+whole price as the change. **A script that reads every field from every
+WebSocket message should now handle a missing one.**
+
+- **Zerodha** (#2347): index quotes and depth carry OHLC and change.
+- **Groww**: index subscriptions receive ticks; MCX, NCDEX, NCO, CDS and BCD
+  are refused with a plain message.
+- **Dhan**: the previous close is no longer 0 all session.
+- **Angel One**: depth OHLC is no longer 0, and currency prices use the
+  divisor Angel's docs give.
+- **Upstox**: the previous close is the real previous close, not today's
+  candle, and depth carries the full quote.
+- **Fyers**: a quote on a symbol with depth open is no longer blank; 50-level
+  depth carries the quote; LTP and Quote on one symbol no longer replace each
+  other.
+- **Kotak**: quotes and depth carry the full quote with the exchange's trade
+  time; index ticks reach NIFTY and NIFTY50.
+- **Sahi**: fields the stream does not carry are left out.
+- **Definedge**: a Quote subscriber receives ticks when Depth was subscribed
+  first.
+- **mStock**: a token on two exchanges no longer publishes one exchange's
+  prices under both symbols.
+- **Tradejini**: quote totals are no longer 0, the master contract download
+  no longer fails on the new ETF group, and the feed no longer leaks sockets.
+- **Flattrade** (#2324): the feed keeps reconnecting after a long outage
+  instead of giving up for the day.
+- **Samco**: the exchange's trade time, average price and totals.
+- **5paisa**: depth no longer sends volume 0 to quote subscribers.
+- **HDFC Sky**: partial packets no longer publish a price of 0, and one
+  unsubscribe no longer drops every mode.
+
+### Fixed
+
+- **Shoonya intraday history** (#2343): on 3m to 4h requests spanning more
+  than one day, each day's last candle took the next morning's pre-open price
+  as its high and close. It is now rebuilt from 1-minute bars.
+- **Historify older history** (#2310): scrolling back past a session's opening
+  candle on 3m, 5m, 15m and 1h no longer fails with "Could not load older
+  history".
+- **Kotak holdings and margins** (#2365): holdings show the OpenAlgo symbol,
+  margin errors give Kotak's reason, the position average uses Kotak's
+  precision, and carried NSE and BSE cash delivery is valued at its holdings
+  average price.
+- **The AI agent works again.** Since LiteLLM 1.106.6, every agent turn failed
+  with "cannot import name 'CacheableResult' from 'mcp.types'". Opening
+  `/agent/config` also no longer leaves model tests failing until a restart.
+
+### Added
+
+- The download page lists OpenAlgo Desktop 1.0.5, FastScalper Desktop 0.1.0,
+  the Chrome Plugin 1.0 and the Excel Add-in 1.0.7 (Windows only).
+- API references for Portfolio, SIP and Sector Rotation, and documentation
+  updated for recent platform changes.
+- A `python-strategy` skill for building, backtesting and rehearsing `/python`
+  strategies with Claude Code.
+
+### Not yet covered
+
+- The RMoney and CompositEdge account checks, and the new login check for
+  IIFL Capital, Upstox and Paytm Money, had not been tried against real
+  accounts when they were merged. Report a refused login on the issue tracker.
+- The broker switch check does not cover Flow workflows, queued Action Center
+  orders or delayed external alerts. Finish or stop them before logging in to
+  another broker.
+
+### Dependencies
+
+- `joserfc` 1.7.4 to 1.7.7.
+- `follow-redirects` 1.16.1 to 1.16.2 (frontend).
+- `litellm` stays at 1.106.6. The pinned `openalgo` Python SDK remains 2.0.5.
+
+### Contributors
+
+- **@marketcalls** - broker keys, one broker at a time and the server-started
+  broker login (#2337), the agent fix, the download page, `follow-redirects`
+  1.16.2, the `python-strategy` skill, the documentation updates and the
+  release.
+- **@Kalaiviswa** - live data fixes for fifteen broker feeds (#2341, #2359,
+  #2376, #2377, #2383, #2396), Flattrade's among them (#2324), Shoonya
+  day-end candles (#2343, #2360), Zerodha index packets (#2347, #2361),
+  Historify older history (#2310, #2358) and Kotak holdings and margins
+  (#2365, #2367).
+
+## [2.0.3.2] - 2026-10-31
+
+### Freeze Limits and Muhurat Session Release
+
+6 commits since 2.0.3.1, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.2-released.md](releases/version-2.0.3.2-released.md).
+This release adds two data migrations and no schema change. Upgrade and
+restart before Monday 2 November's open.
+
+### Highlights
+
+- NSE's lower index freeze limits from Monday 2 November 2026.
+- The published Diwali Muhurat session on Sunday 8 November 2026.
+- An upgrade no longer erases the holidays you set.
+- WhatsApp alerts stay connected (#2332).
+- LiteLLM 1.106.6 brings newer models to the agent.
+
+### NSE index freeze limits from 2 November 2026
+
+NSE circular NSE/FAOP/77189 (30 October 2026) lowers every index freeze limit
+from Monday 2 November 2026, returning to NSE's computation method, which the
+October circular had set aside:
+
+| Index | Until 1 Nov | From 2 Nov | Largest single order |
+| --- | --- | --- | --- |
+| NIFTY | 3,510 | 1,800 | 27 lots of 65 (1,755) |
+| BANKNIFTY | 1,440 | 900 | 30 lots of 30 |
+| FINNIFTY | 3,240 | 1,800 | 30 lots of 60 |
+| MIDCPNIFTY | 5,760 | 2,800 | 23 lots of 120 (2,760) |
+| NIFTYNXT50 | 1,125 | 600 | 24 lots of 25 |
+| NIFTYFPI | 53,900 | 8,500 | 7 lots of 1,100 (7,700) |
+
+- **Upgrade before Monday's open.** The exchange rejects any order above the
+  new limit. On the October limits, the `/trading` terminal would let a NIFTY
+  order of 28 to 54 lots go in one piece, the scalping terminal would close a
+  position in pieces of up to 54 lots, and tools reading `freeze_qty` from the
+  symbol and search APIs would split at 3,510. Each of those orders would be
+  rejected.
+- **New installs** get the limits from `data/qtyfreeze.csv`. **Existing
+  installs** get them from `upgrade/migrate_qty_freeze_nov_2026.py`, which
+  `migrate_all.py` runs; restart OpenAlgo afterwards. A limit you set yourself
+  on the Freeze Quantities page is left as it is and listed in the output.
+- **The stored limit is NSE's figure, 1,800 for NIFTY,** not a whole number of
+  lots. OpenAlgo rounds down to whole lots when it splits an order, which gives
+  the last column above (at the lot sizes in force in October).
+- `migrate_qty_freeze_oct_2026.py` is replaced, not kept beside the new script.
+  It treated 1,800 as an old NIFTY limit and raised it, so running both would
+  undo this change each time the migrations ran. The new script handles every
+  value the old one did.
+
+### Diwali Muhurat trading on Sunday 8 November 2026
+
+NSE, BSE and MCX published the Muhurat session on 19 October 2026. The 2026
+calendar OpenAlgo shipped carried a guess of 18:00 to 19:15, with MCX running
+to 00:15, so a `/python` strategy scheduled for that Sunday would have been
+held back during the real session and let run after the market had shut. The
+calendar now carries the published session:
+
+| Segment | Pre-open | Trading |
+| --- | --- | --- |
+| Equity (NSE, BSE) | 14:05 to 14:15 | 14:20 to 15:30 |
+| Equity derivatives (NFO, BFO) | 14:05 to 14:15 | 14:20 to 15:40 |
+| Commodities (MCX, and NSE commodities on Zerodha) | 14:05 to 14:20 | 14:20 to 15:30 |
+| Currency (CDS, BCD) | none | 14:20 to 15:30 |
+
+- **New installs** are seeded with these timings. **Existing installs** are
+  updated when OpenAlgo next starts, and by
+  `upgrade/migrate_muhurat_2026.py`, which `migrate_all.py` runs. An exchange
+  whose session you set or removed on the Holidays page is left as it is.
+- NSE commodities (NCO) is now open for the session; it was missing before.
+- The `/python` guide shows these timings instead of the guess.
+
+### An upgrade no longer erases the holidays you set
+
+- Every upgrade ran `upgrade/migrate_market_holidays.py`, which deleted the
+  whole holiday calendar and reloaded the one OpenAlgo ships. A holiday you
+  added or edited on the Holidays page was undone each time, and one you
+  deleted came back. OpenAlgo did the same at startup whenever no special
+  session was stored, which happens only once you have deleted them all.
+- Both now change only rows OpenAlgo shipped and nobody edited. An install
+  still on the first 2026 calendar (December 2025, with Holi on 10 March and
+  Muhurat on 20 October) is moved to the corrected one; any other calendar is
+  left exactly as it is.
+- A holiday an earlier upgrade erased is not restored. Add it again on the
+  Holidays page, and it now stays.
+
+### Agent: LiteLLM 1.106.6 and newer models
+
+The Agent's provider and model lists at `/agent/config` come from LiteLLM, which
+moves from 1.104.0 to 1.106.6. Nothing to configure: models you have already
+added keep working as they are. A server that reaches GitHub was already
+fetching LiteLLM's online model list, so most of what follows is new only to a
+server without internet access.
+
+- **Newer models in the picker**, among them Claude Sonnet 5.5 and Claude
+  Haiku 5.5, GPT-6.1 Sol, Gemini 4 Argon and Mistral Large 4, with their
+  context window and price as before.
+- **ChatGPT Plus or Pro**: `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` and
+  `gpt-rosalind-discovery` join the plan models, and `gpt-6-astra` now comes
+  from LiteLLM itself, so OpenAlgo adds no plan model of its own any more.
+  `gpt-rosalind-discovery` shows "tool support unknown" because LiteLLM records
+  nothing about what it can do, and the agent works only through tools, so run
+  the model test on the config page before relying on it. Which of these your
+  plan may use is decided by OpenAI, not by this list.
+- **OpenRouter lists no models.** LiteLLM removed its OpenRouter model list,
+  both from the package and online, so the OpenRouter picker is empty: add an
+  OpenRouter model by name with Model not listed. OpenRouter models you have
+  already added keep working, but their usage shows tokens without a cost,
+  because LiteLLM no longer carries OpenRouter prices.
+- **Example model names** in the Add Model dialog are current: `gpt-6.1-sol`
+  for OpenAI and `claude-sonnet-5-5` for Anthropic.
+
+### Fixed
+
+- **WhatsApp alerts stay connected** (#2332). The WhatsApp bot could miss an
+  alert and then disconnect within an hour of starting, most often on Docker.
+  Its periodic session save removed files the live connection was still using.
+  The save now runs in a separate process, so the connection keeps its files.
+
+### Dependencies
+
+- `litellm` 1.104.0 to 1.106.6, and with it `boto3` and `botocore` 1.43.87 to
+  1.43.122, the oldest LiteLLM 1.106.6 accepts being 1.43.117. LiteLLM still
+  caps `filelock` below 4.0, so the `filelock>=4.2.1` override stays.
+- LiteLLM 1.106.6 was published on 28 October 2026. A server whose uv is set
+  to install only packages older than a number of days (`exclude-newer`)
+  refuses it until it is old enough; `uv run --frozen app.py` installs from
+  the lockfile and is not affected.
+
+### Contributors
+
+- **@marketcalls** - the November freeze limits, the Muhurat session, the
+  holiday calendar fix, LiteLLM 1.106.6 and the release.
+- **@Kalaiviswa** - WhatsApp alerts that stay connected (#2332).
+
+## [2.0.3.1] - 2026-10-30
+
+### Security Fixes and Fyers Live Data Release
+
+6 commits since 2.0.3.0, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.1-released.md](releases/version-2.0.3.1-released.md).
+This release adds no database migration.
+
+### Highlights
+
+- An expired login can no longer read your OpenAlgo API key.
+- Email checks the mail server's certificate before sending your mail password
+  or a password reset link.
+- Fyers live data arrives complete and on time (#2323).
+- `tornado` 6.6 for three advisories.
+
+### Security
+
+- A login cookie from before the daily 3 AM IST session expiry could still
+  read your OpenAlgo API key. Every page turned such a cookie away, but the
+  connections the trading terminal, the charts and the WebSocket test pages use
+  to fetch the API key and the live data settings accepted it, and kept it
+  alive each time it was used. They now require a current login, like every
+  other page. Someone who had copied an old cookie, from a shared browser
+  profile or a saved network log, could have used it to read the key.
+- Between midnight and 3 AM IST, a login of any age counted as current. A login
+  now counts only if it was made after the most recent 3 AM expiry.
+- Nothing changes while you are logged in. After 3 AM, a tab still open from
+  the day before has to log in again before it can fetch the API key or the
+  live data settings, as every other page already required.
+- **If you think an old login cookie of yours may have been copied,** generate
+  a new key with Regenerate on the API Key page. The old key stops working.
+- Email now checks the mail server's security certificate before logging in.
+  Before, OpenAlgo accepted any certificate, so someone able to intercept the
+  connection between your OpenAlgo server and your mail server could read your
+  mail password and the password reset links OpenAlgo sends. This covers
+  password reset emails, the test email, the SMTP connection check and the
+  SMTP debug tool.
+- **Check after upgrading:** if your SMTP host is entered as an IP address, or
+  your own mail server uses a self-signed certificate, email now stops with
+  "The mail server's security certificate could not be verified". Enter the
+  host by its name, for example `smtp.gmail.com`, and give a private mail
+  server a certificate from a recognised authority. Gmail, Outlook, Zoho and
+  the other public providers need no change.
+- The SMTP debug tool no longer prints the mail server conversation to the
+  server log. That output included the login line, which carries the mail
+  password.
+
+### Fixed
+
+- When Google Workspace's SMTP relay refused an email, OpenAlgo told you to
+  allow one fixed IP address in the Google Admin console. That address belonged
+  to a single machine, so the advice could not work on yours. The message now
+  asks you to allow the public IP address of your own OpenAlgo server, or to use
+  smtp.gmail.com on port 587 with an app password.
+- Fyers: live prices showed LTP on time but volume, bid and ask one update
+  behind, and an update that moved only bid, ask or volume was dropped. Each
+  update is now published whole. Change and change percent are filled from the
+  previous close instead of reading 0, a depth update no longer reports the
+  bid and ask midpoint as the LTP, and an index shows no made-up depth levels
+  (#2323).
+
+### Dependencies
+
+- `tornado` 6.5.10 to 6.6 (GHSA-pcg2-g6cj-q92c and GHSA-r4j5-9xpp-3985,
+  medium; GHSA-pw9p-v7r6-gx4p, low): slow parsing of folded HTTP headers,
+  memory and event-loop use from bodies sent in many small chunks, and an
+  open redirect. OpenAlgo does not import tornado or serve HTTP with it; it is
+  installed for the Jupyter kernel packages. A kernel was started and ran code
+  on 6.6. No behaviour change is expected.
+- The pinned `openalgo` Python SDK remains 2.0.5.
+
+### Contributors
+
+- **@marketcalls** - the expired-login fix, mail server certificate
+  verification, the SMTP debug log fix, the Gmail relay message, the tornado
+  security update and the release.
+- **@Kalaiviswa** - complete and timely Fyers live data (#2323).
+- **@carfeii** - reported that an expired login could still read the API key.
+- **@ParzivalHack** - reported the mail server certificate issue.
+
+## [2.0.3.0] - 2026-10-29
+
+### One Chart Engine, Sector Rotation and Strike Profile Release
+
+36 commits since 2.0.2.9, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.3.0-released.md](releases/version-2.0.3.0-released.md).
+This release adds no database migration.
+
+### Highlights
+
+- Every chart in OpenAlgo now draws with openalgo-charts, the engine behind
+  `/trading`, upgraded to 2.6.9. lightweight-charts is removed.
+- Sector Rotation (`/sector-rotation`): a relative rotation map of sectors,
+  stocks and indices against a benchmark, from Historify or the broker.
+- Strike Profile (`/strikeprofile`): GEX and DEX by strike and expiry, with
+  the gamma flip and the call and put walls.
+- Sahi joins the supported brokers (#2320).
+- An order the broker accepted is no longer reported as failed when its reply
+  is lost (#2305).
+- Sandbox orders get unique ids, and a failed sandbox order never keeps its
+  margin blocked.
+
+### Added
+
+- **Sector Rotation** at `/sector-rotation` places every NSE sector index, or
+  any stocks and indices you add, on four quadrants (Leading, Weakening,
+  Lagging, Improving) against a benchmark, with a trail of daily or weekly
+  bars. Prices come from Historify or your broker. A symbol needs 44 daily
+  sessions or 20 weeks of shared history to appear. Consumer Durables,
+  Healthcare, India Defence and Oil & Gas are off the default map, because
+  many brokers do not publish them, and can be added from search. Settings
+  are saved across visits, and the map can be saved as an image.
+- **Strike Profile** at `/strikeprofile` shows gamma exposure (GEX) and delta
+  exposure (DEX) in rupees crore for every strike of up to twenty expiries at
+  once, as a strike by expiry heatmap. Each expiry's peaks are marked, and the
+  page shows the gamma flip level and the call and put walls. Each expiry
+  costs one option chain request.
+- **Sahi broker.** Sign in with the API key and secret from Sahi; the key must
+  be approved once per trading day in Sahi's API Dashboard. Orders, smart
+  orders, books, funds, margin, quotes, depth, history and live streaming on
+  NSE, BSE, NFO and BFO. MCX is not loaded, because Sahi does not yet allow
+  trading it.
+
+### Changed
+
+- `/trading`, Historify and every other chart now use openalgo-charts 2.6.9
+  (from 2.6.7). Volume studies such as On-Balance Volume and VWAP now work on
+  Renko, range bar, line break and point and figure charts, where before they
+  drew a flat line or nothing, and a custom study reading volume sees it
+  there too. On a Kagi chart, set a volume study's **Compute on** to
+  **Underlying bars**, as before. A study on a higher timeframe (a 15 minute
+  EMA on a 5 minute chart) no longer shows "Insufficient confirmed history"
+  when the loaded history starts just after a weekend or a holiday. OHLC and
+  high-low bars get thicker as you zoom in instead of staying one pixel wide;
+  at the default zoom they look as before. 2.6.9 itself only carries security
+  updates to the library's own build tools and website, so nothing else in
+  the chart changes. Existing custom indicators keep working unchanged.
+- The Scalping Terminal charts are now drawn by openalgo-charts, the engine
+  behind the /trading chart, in place of the separate library they used
+  before. They look and read like /trading: the same candle and volume
+  colours in light, dark and analyzer mode, the same legend (symbol, interval,
+  exchange, then open, high, low, close, volume and the candle's change), and
+  times shown in IST.
+- The charts now count down to the close of the forming candle, directly
+  under the last price, as /trading does. The countdown reads your computer's
+  clock, so a clock a few seconds out shows a countdown out by the same
+  amount, and it keeps counting after the market closes.
+- Hovering an earlier candle now holds it in the legend while live prices keep
+  arriving, instead of jumping back to the latest candle on every tick.
+- Index charts (NIFTY, SENSEX and other index symbols) no longer draw an empty
+  volume strip or a "Volume 0" readout, since indices trade no volume.
+- The arrow keys and F6/F7 still place, close and cancel orders as before when
+  a chart has focus. The chart's own keyboard shortcuts are switched off on
+  the scalper so it never takes a key meant as an order.
+- Charts are still off until you turn them on, and the charting engine is now
+  only downloaded at that point, so opening the Scalping Terminal with charts
+  off loads nothing extra.
+- The Option Greeks charts (`/ivchart`) are now drawn by the same charting
+  engine as the trading terminal. They follow the light, dark and analyzer
+  themes, with the call in the theme's green and the put in its red. Hovering
+  a chart now shows the date and time of the reading under the pointer, and on
+  a multi-day range the time axis marks each new day with its date. Times are
+  in IST, as before. The large faint OpenAlgo text behind each chart is
+  replaced by a small mark in its corner.
+- The PnL Tracker chart (`/pnl-tracker`) is now drawn by the same charting
+  engine as the trading terminal. It follows the light, dark and analyzer
+  themes: the MTM curve is green above break-even and red below it in the
+  theme's own profit and loss colours, and the drawdown stays amber in its pane
+  underneath. The current MTM tag on the price axis is green or red by whether
+  the day is up or down, and the current drawdown has an amber tag of its own.
+  Hovering the chart now shows the date and time under the pointer, in IST as
+  before. Switching theme no longer reloads the day's P&L. The Screenshot
+  button saves the same picture as before, the cards and the chart together;
+  the large faint OpenAlgo text behind the chart is replaced by a small mark in
+  its corner.
+- The Straddle Chart (`/straddle`) is now drawn by the same charting engine as
+  the trading terminal. The time axis reads in IST and marks each new day, and
+  hovering shows the date and time of the bar under the pointer as well as the
+  straddle tooltip. Switching between light, dark and analyzer mode, or showing
+  and hiding Straddle, Spot and Synthetic Fut, now keeps your zoom instead of
+  redrawing the chart from scratch. The large OpenAlgo watermark in the middle
+  of the chart is replaced by a small mark in its corner, and the series names
+  are shown in the legend under the chart rather than beside the price tags.
+  The data, the tooltip and the toggles are unchanged.
+- The Straddle PnL Simulator (`/straddlepnl`) chart is now drawn by the same
+  charting engine as the trading terminal. Profit and loss are drawn in the
+  same green and red as the trading terminal's charts, in light, dark and
+  analyzer mode. The time axis reads in IST and marks each new day,
+  and hovering shows the date and time of the bar under the pointer as well as
+  the P&L tooltip. Switching theme, or showing and hiding P&L, Spot and
+  Synthetic Fut, now keeps your zoom instead of redrawing the chart from
+  scratch. The large OpenAlgo watermark in the middle of the chart is replaced
+  by a small mark in its corner, and the series names are shown in the legend
+  under the chart rather than beside the price tags. The simulation, the
+  tooltip, the summary and the trade log are unchanged.
+- The File Descriptors and Memory Usage charts on the Health Monitor page
+  (`/health`) are now drawn by the same charting engine as the trading
+  terminal. Times on the axis and under the crosshair still read in IST. The
+  charts now follow a switch between light, dark and analyzer mode straight
+  away; before, their axis text and crosshair kept the colours of the theme the
+  page was opened in until it was reloaded. The crosshair's time label also shows the weekday, for
+  example `Tue 27 Oct '26 13:47:10`, and each chart's current value is still
+  tagged on its axis in the line's own colour.
+- The developer chart test page (`/chart/test`) now draws its candles with the
+  trading terminal's charting engine and colours, and follows the light, dark
+  and analyzer themes.
+
+### Fixed
+
+- Sandbox orders could occasionally fail to place with an error, and when
+  they did, the order's margin stayed blocked with no order to show for it.
+  Two orders on the same day could be given the same order id, more likely the
+  more orders an account placed that day. Every order now gets an id no other
+  order has. The id keeps its format, the date followed by eight digits.
+- A sandbox order that failed to place for any other reason could also leave
+  its margin blocked, because the margin was taken before the order was
+  saved. The margin is now taken together with the order: either both are
+  recorded or neither is, so a failed order never reduces your available
+  funds.
+- An order the broker had accepted could be reported as failed when the
+  connection dropped before the reply arrived, most often on Windows, so a
+  caller that retried placed it twice (#2067, #2293). Place order, smart
+  order, basket order and split order now answer "The connection to the
+  broker dropped after the order was sent, so it may have been placed. Check
+  the order book before placing it again." with HTTP status 502. An order is
+  never sent twice automatically; only reads are retried once (#2305).
+- Angel: modifying an SL or SL-M order now moves its trigger at the broker;
+  before, the modify answered success and the trigger stayed unchanged
+  (#2279). Daily candles are dated on their own session instead of the
+  evening before, and quotes carry bid and ask quantities, so the option
+  chain shows what is on offer (#2290).
+- RMoney: smart exits on F&O positions find the open position again; before,
+  every one was refused with "No OpenPosition Found" (#2292).
+- Groww: the live feed no longer falls into an endless reconnect loop, and
+  reconnects no longer leak threads or memory (#2312).
+- Dhan: index charts on 30 minutes no longer fail after the close, because
+  the extra bar Dhan appends to index history after the close is dropped
+  (#2308).
+- Flattrade: an empty order, trade or position book no longer prints a
+  warning every five seconds, and an expired session is now logged as one
+  (#2249).
+- Seven XTS brokers and Samco no longer write any part of a session token to
+  the log, and a test refuses any new log line that would (#2313, #1853).
+
+### Symbol master changes
+
+Update any strategy, alert or watchlist that uses an old name below.
+
+- Fyers: NSE debt, warrant and InvIT series now load (#2280). The 44
+  sovereign gold bonds Fyers already loaded are renamed to match Zerodha:
+  `SGBAPR28I` becomes `SGBAPR28I-GB` (#2290).
+- Dhan: every NSE and BSE index now uses the standard OpenAlgo name, so
+  "Nifty100 Alpha 30" becomes `NIFTY100ALPHA30`; headline indices are
+  unchanged. Equity and index rows carry no expiry (#2306).
+- Dhan and Angel: index rows are typed `EQ`, as Zerodha types them; the
+  `NSE_INDEX` or `BSE_INDEX` exchange is what marks an index. Angel drops 101
+  non-tradable CDS bond and NCDEX index rows (#2290, #2306).
+
+### Removed
+
+- The lightweight-charts library is no longer part of OpenAlgo. Every chart
+  in the app (the trading terminal, the Scalping Terminal, the straddle, IV,
+  P&L and health monitor charts) now draws with OpenAlgo Charts, so all of
+  them follow the same light, dark and analyzer looks and improve together
+  when the charting engine is upgraded. Nothing to do on your side: the
+  frontend build that ships with an update already contains the change.
+
+### Dependencies
+
+Security updates. No behaviour change is expected. Two actions sit outside
+OpenAlgo itself: install your operating system's certificate update when it is
+published, and if you build the frontend yourself, use a patched Node.js. Both
+are explained below.
+
+- `certifi` 2026.7.22 to 2026.10.19 (GHSA-6q48-6c7w-9gw2, critical). Several
+  eMudhra intermediate certificates were created with private keys that can be
+  recovered, so whoever recovers one could issue a certificate that passes for
+  any website. The new bundle removes `emSign ECC Root CA - G3`, the root that
+  signed them; the other emSign roots stay trusted. Every broker and service
+  address named in OpenAlgo's code was tested against the new bundle before
+  this change, and none stopped working. Nubra uses a different emSign root
+  (G1), which remains trusted.
+- Broker live-data feeds connect through the operating system's certificate
+  store, not certifi, so they are covered by your operating system's own
+  `ca-certificates` update rather than by this release. Install it when it is
+  published (on Ubuntu: `sudo apt update && sudo apt upgrade`). Docker images
+  include it from the first build after it is published.
+- `Pillow` 12.3.0 to 13.0.0 (28 advisories, three critical, including heap
+  overflows in JPEG and TIFF decoding and argument injection into
+  Ghostscript). OpenAlgo's own code does not open images with Pillow; it draws
+  the TOTP QR code at account setup, which was tested on 13.0.0. Pillow 13 is
+  a major release, and nothing it removed is used here. The optional
+  `analysis` group moves to `streamlit` 1.66.1, the first release that accepts
+  Pillow 13.
+- Node.js for frontend builds: 22.23.4 or later on 22, 24.22.1 or later on 24,
+  or 26.12.1 or later, from the October 21 security release (ten advisories,
+  including remote code execution in the Brotli decoder). Node 20 is end of
+  life and gets no fix, so it is dropped from CI and from `engines`, and npm
+  now warns on an unpatched version. Installed servers do not run Node.js: the
+  frontend arrives prebuilt, and the Docker image uses Node only to build the
+  frontend, on 22.23.4.
+- `aiohttp` 3.14.3 to 3.14.5, which also moves `yarl` to 1.25.1. The update
+  closes seven advisories: request smuggling, scheme spoofing, a missing
+  header timeout and unbounded memory and CPU use on the server side, and
+  three in cookie handling on the client side.
+  OpenAlgo does not import aiohttp itself; it is used only by the Agent,
+  through LiteLLM, when it calls an AI provider. It is now pinned in the
+  requirements files, so an existing install upgrades it on its next update
+  instead of keeping the old version.
+- `follow-redirects` 1.16.0 to 1.16.1 in the frontend lockfile: credential
+  headers could survive a redirect to another site. It is not part of the
+  built frontend, because browsers follow redirects themselves.
+- Frontend development tools: `vite` 8.0.16 to 8.1.6, for three advisories in
+  the development server's open-in-editor feature, and `vitest` 4.1.11 to
+  4.1.12, for two advisories in its mock handling. The 8.0 line has no patched
+  release. Both run only when a developer builds or tests the frontend, never
+  on an installed server.
+- `GitPython` 3.1.62 to 3.2.1 in the optional `analysis` group
+  (GHSA-83vg-56qc-22m7, high): creating a submodule could plant a git hook,
+  which then runs code on the next checkout. OpenAlgo never uses GitPython
+  itself, and it is not part of a server install.
+- `dnspython` 2.8.0 to 2.9.0 and `msgpack` 1.2.2 to 1.2.3 (high). Nothing in
+  OpenAlgo imports either directly; eventlet's DNS resolving of broker hosts
+  was checked on the new version (#2315).
+- `setuptools` 83.0.0 to 84.1.0, and `filelock` to 4.2.4 through a uv
+  override, because LiteLLM still caps it below 4. `zod` 4.6.7 in the
+  frontend, with an override for the copy a frontend dependency nested
+  (#2294).
+- The pinned `openalgo` Python SDK remains 2.0.5.
+- **Not fixed:** `braces`, used only by the frontend test tools, still has no
+  patched release for GHSA-vfj7-8cjw-p6xm. It never reaches a browser or the
+  server.
+
+### Contributors
+
+- **@marketcalls** - every chart moved to openalgo-charts (#2297 to #2304) and
+  the 2.6.9 upgrade, Sector Rotation, Strike Profile, sandbox order id and
+  margin fixes, credential logging follow-up, Flattrade log noise (#2249),
+  security dependency updates, CI and the release.
+- **@Kalaiviswa** - Sahi broker integration (#2320), lost-reply order safety
+  (#2305), Groww feed reconnects (#2312), Dhan index history and master
+  (#2306, #2308), Fyers and Angel master, history and quote fixes (#2290),
+  and Dependabot fixes (#2294, #2315).
+- **@dmchandru (Chandru Dhanasekar)** - Angel SL order modify trigger (#2279).
+- **@SatriaBagusNurhadianto (Chavaaa)** - XTS token values kept out of logs
+  (#2313).
+- **@dvygo (Deshik Narasimha)** - RMoney smart exit position lookup (#2292).
+
+## [2.0.2.9] - 2026-10-17
+
+### Custom Intervals and Independent Indicator History Release
+
+20 commits since 2.0.2.8, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.2.9-released.md](releases/version-2.0.2.9-released.md).
+This release adds no database migration.
+
+### Highlights
+
+- `/trading` and Historify use openalgo-charts 2.6.7. Add and remove custom
+  intervals, collapse interval groups and save favorites shared between charts.
+  Each pane keeps its own selected interval. Unsupported choices are disabled.
+- Derive compatible intervals from available native data: 7m from 1m, aligned
+  2h from hourly candles, and weeks, months and quarters from daily history.
+  A source cannot create finer candles than it records.
+- Display daily EMA 200 on a five-minute chart using separately requested
+  daily warmup and confirmed observations. Historify uses stored daily data
+  and preserves gaps when coverage cannot establish a completed period.
+- Start, stop and open logs from the strategy editor. Crypto scheduling and
+  weekend sandbox P&L snapshots support continuous operation.
+- Open charts from orders, trades and positions. Derivative badges apply only
+  to derivative symbols. Navigation uses text tabs and overflow under More.
+
+### Reliability and accessibility
+
+- Legend controls stay in place as readings change. Historify opens the
+  selected indicator's settings from its legend and retains the searchable
+  mobile drawing chooser with shared drawing favorites.
+- Historify chart grids stay within the viewport when interval favorites make
+  the toolbar wider. Toolbar controls remain reachable by scrolling.
+- Chart order modifications preserve acknowledged fields and serialize edits.
+  An uncertain result requires a fresh order book before another edit.
+- Failed contract refreshes preserve existing symbols; a running download
+  cannot be replaced by stale saved data. Broker prices respect instrument
+  precision, and market-price protection rejects non-finite prices.
+- An additional broker plugin is available. The multi-instance installer
+  adds gthread opt-in, memory profiles and port/snapshot fixes.
+- The page loader announces status reliably. Broker executor tests inspect
+  their own pools, avoiding interference from scheduled jobs.
+- Deployment guidance covers isolated Linux setup, broker login, upgrades and
+  Live-order network requirements (`b53f85bc6`, #2240).
+
+### Dependencies
+
+- `openalgo-charts` moves from 2.6.4 at the previous platform release to 2.6.7,
+  including the previously integrated 2.6.6 fixes. The chart-indicator skill,
+  generated API references and user guides are updated.
+- MCP SDK 1.30.0 fixes GHSA-84m7-p3x7-pcfv across all Python installation
+  paths. The pinned `openalgo` Python SDK remains 2.0.5.
+- No new runtime dependency is introduced by the chart integration.
+
+### Contributors
+
+- **@marketcalls** - chart integration and releases, navigation (#2223),
+  strategy and crypto fixes, security update, CI reliability and deployment
+  guidance (#2240).
+- **@Kalaiviswa** - resilient contract refreshes and instrument precision
+  (#2235).
+- **@varshathT (Varshath Terli)** - additional broker integration (#2193).
+- **@Ayush7614 (Felix-Ayush)** - finite market-price protection validation
+  (#2052).
+- **@samadarsh (Adarsh)** - prevent stale contract loading during downloads
+  (#2133).
+- **@dhvanilshah2007 (Dhvanil Shah)** - derivative symbol badges (#2171).
+- **@rajatdangra (Rajat Maheshwari)** - strategy editor run controls and log
+  links (#2199).
+- **@aravindgandavadi (Aravind Gandavadi)** - multi-instance deployment options
+  and fixes (#2220).
+- **@anmoldwivedi89 (Anmol Dwivedi)** - accessible page loading status (#1869).
+
+## [2.0.2.8] - 2026-10-15
+
+### Freeze Limits and Full-Screen Terminal Release
+
+13 commits since 2.0.2.7, excluding automated frontend build commits. Full
+notes: [version-2.0.2.8-released.md](releases/version-2.0.2.8-released.md).
+
+**This release requires a database migration.** Run
+`cd upgrade && uv run migrate_all.py` after pulling, then restart. The Ubuntu
+and Windows updaters and a Docker restart run it for you.
+
+### Highlights
+
+- The NSE index freeze limits move to the values in force from 5 October 2026,
+  so large index orders are split into fewer slices, and NIFTYFPI gets a limit
+  of its own instead of NIFTY's.
+- `/trading` takes the whole screen on openalgo-charts 2.6.4, with a slimmer
+  toolbar, a foldable drawing rail, smooth wheel zoom, and Renko and Point &
+  Figure settings.
+- The agent's tool calls work the first time on questions about several
+  instruments, and the `/trading` assistant can place orders behind the same
+  approval card as `/agent`.
+- A cancelled sandbox closing order no longer credits margin it never blocked.
+- Master contract, history and order fixes for Groww, Flattrade, 5 Paisa,
+  Firstock and Tradejini.
+
+### NSE index freeze limits from 5 October 2026
+
+NSE circular NSE/FAOP/76693 raised the quantity freeze limits for index
+futures and options from 5 October 2026. OpenAlgo splits an order larger than
+the freeze limit into several orders, so until this update an install kept
+splitting at the old, smaller limits: more orders than needed, slower to
+complete, with more room for the price to move between slices.
+
+| Index | Old limit | New limit | New limit in lots |
+| --- | --- | --- | --- |
+| NIFTY | 1,800 | 3,510 | 54 |
+| BANKNIFTY | 600 | 1,440 | 48 |
+| FINNIFTY | 1,800 | 3,240 | 54 |
+| MIDCPNIFTY | 2,800 | 5,760 | 48 |
+| NIFTYNXT50 | 600 | 1,125 | 45 |
+| NIFTYFPI | 8,500 | 53,900 | 49 |
+
+**Existing installs run the migration.** `install/update.sh`, the Windows
+updater and a Docker restart run it for you; a manual upgrade runs
+`cd upgrade && uv run migrate_all.py`, then restarts OpenAlgo.
+`uv run migrate_qty_freeze_oct_2026.py --status` shows what it would change.
+It only changes a limit that still holds a value OpenAlgo shipped or NSE
+published before. A limit an admin set to something else on the Freeze
+Quantities page is left alone and listed, so check those against the table
+above. New installs get the new limits from `data/qtyfreeze.csv`.
+
+- NIFTYFPI gets a freeze limit of its own. It had no row, and because its
+  contract symbols start with NIFTY, its orders were split at NIFTY's limit.
+- The API reference examples show NIFTY's new limit of 3,510.
+
+### /trading: a full-screen terminal with a cleaner toolbar and drawing rail
+
+No database migration and no `update.sh` run are needed. Pull and restart
+OpenAlgo; the chart is part of the built frontend.
+
+**What changed for traders**
+
+- /trading uses the whole screen. The app's navigation bar is gone from this
+  page only; a Dashboard button at the left of the toolbar takes you back, and
+  the Live or Analyze badge, the mode switch, the light and dark toggle and your
+  profile menu sit at the right of the same toolbar at every screen width, with
+  the broker name beside them on wider screens.
+- The toolbar is one slim band: borderless controls with thin dividers between
+  groups, a chevron on every control that opens a list, and a soft tint in the
+  mode's colour on whatever is switched on (violet in Analyze mode). One-Click
+  keeps its name at every width and turns red while it is on. The "Chart 1"
+  button is gone; with several charts open, choosing which one the toolbar
+  drives is in the layout menu, and the chosen chart's frame is highlighted.
+- Every icon in the toolbar, the drawing rail, the right rail, the drawing style
+  bar and the chart's right-click menu is drawn at one fine line weight.
+- The drawing rail shows a small caret on a group of tools when you hover it;
+  click the caret to pick another tool of that group. A dot marks a tool held
+  for repeated use, and the magnet shows a solid dot for strong and a ring for
+  weak.
+- Zooming out with the mouse wheel keeps the latest bar at the right edge and
+  compresses history beside it, instead of opening a widening gap after the last
+  bar. Hold Ctrl (Cmd on a Mac) while scrolling to zoom about the pointer.
+- The drawing rail can fold away: the last button hides it and a small tab at
+  the bottom left of the chart brings it back. The choice is remembered, and
+  tools, drawings and shortcuts keep working while it is folded.
+- New chart colours in Live dark, Live light and Analyze mode: a fainter grid,
+  clearer up and down candles, quieter volume bars, crosshair labels in the
+  mode's colour, and a gradient under the area chart.
+
+### /trading: openalgo-charts 2.6.4
+
+No database migration and no `update.sh` run are needed. Pull and restart
+OpenAlgo; the chart is part of the built frontend.
+
+**What changed for traders**
+
+- The mouse wheel and a trackpad zoom the chart in one smooth motion, however
+  fast the wheel turns, instead of a jolt per notch.
+- A logarithmic price scale fills the chart again. It used to leave an empty
+  band under a long series, because its margins were measured in price rather
+  than on the log scale.
+- The drawing tool icons draw a finer line, and the horizontal ray icon is
+  redrawn for it.
+
+### /trading: Renko and point and figure settings, openalgo-charts 2.6.2
+
+No database migration and no `update.sh` run are needed. Pull and restart
+OpenAlgo; the chart is part of the built frontend.
+
+**What changed for traders**
+
+- A Renko or Point & Figure chart now has a settings button beside the chart
+  type. It opens a short form: the up and down colours, percent presets, the
+  box size and how it is measured (an absolute price, a percent of price, a
+  multiple of the ATR, or a percent of the ATR), the ATR length, the reversal
+  for point and figure, and whether the boxes follow the close only or each
+  bar's high and low.
+- Renko bricks can now be sized from price or from the ATR, and built from
+  the high and low. Point and figure gains the percent-of-ATR box. The same
+  options also appear in Chart settings under Price, and the two always agree.
+- A choice is kept for that instrument and chart type, the way the box size
+  already was, because a box is a price: a 30 point brick chosen on NIFTY would
+  draw nothing on a 100 rupee stock. Reset to defaults in the form goes back
+  to the box sized from the instrument's price.
+- The range buttons under the chart (1D, 5D, 1M and the rest) and Go to no
+  longer say older history cannot load when the only gap before the loaded
+  bars is a weekend, a holiday or the hours before the market opens. A month
+  that was whole used to be reported as cut short on the days a month back
+  fell on a Sunday or a Monday.
+
+**Dependencies.** `openalgo-charts` 2.6.0 to 2.6.2. Nothing changes for a
+custom chart indicator: no built-in id was added or removed, and the
+chart-indicator skill's index and examples pass on 2.6.2.
+
+### Agent: reliable tool calls on /agent and /trading
+
+No database migration and no `update.sh` run are needed. Restart OpenAlgo after
+pulling.
+
+**Questions about several instruments now work the first time.** Asking for
+the history of TCS and INFY, the news on BHEL and RELIANCE, or expiries for
+crude, gold and silver used to fail every tool call and only succeed after the
+model gave up and asked one instrument at a time. The ChatGPT subscription
+models (and any model that reaches LiteLLM through its Responses bridge) send
+the details of several calls at once in a form LiteLLM 1.104.0 dropped; the
+agent now recovers them.
+
+**What changed for traders**
+
+- The `/trading` chart assistant can place orders, with the same approval card
+  as `/agent`, when **Allow the agent to place, modify and cancel orders** is on in
+  `/agent/config`. With it off, nothing changes: the panel offers no order
+  tools.
+- An approval card for an order whose details did not arrive (symbol,
+  quantity and so on) can no longer be approved; reject it and ask again.
+  Cancel-all and close-all, which take no details, are unaffected.
+- The agent accepts far more ways of saying the same thing: dates such as
+  `09-10-2026` or `today`, intervals such as `1d`, `daily` or `5min`, expiries
+  such as `28-OCT-26` or `2026-10-28`, `NSE:INFY` style symbols, `call`/`put`,
+  `INTRADAY`/`DELIVERY` and `SLM`. History and charts default to daily candles
+  over a recent range when no dates are given.
+- Weekly and monthly candles work on brokers that only serve daily ones: the
+  agent builds them from daily candles and says so.
+- NIFTY or SENSEX named on NSE or BSE is moved to its index exchange for option
+  chains, option symbols and option charts, as it already was for quotes.
+- The agent can write an OpenScript study or strategy and a Flow workflow,
+  guided by the `openscript` and `flow-builder` skills in `.claude/skills/`,
+  which it reads live, so edits to those files apply on the next message. An
+  OpenScript it saves is stored as source and compiles when you open it in the
+  `/trading` editor; it will not overwrite a script you have already compiled.
+
+**Now refused or reported differently**
+
+- Closing a position the broker reports as flat now says there was nothing to
+  close and to check the position book, instead of reporting success. Several
+  brokers read every position as flat, so the old success message could be
+  wrong.
+- An order on an index exchange (NSE_INDEX, BSE_INDEX) is refused with the
+  exchange its future or option trades on.
+- A price sent with a MARKET order, or a trigger sent with a LIMIT order, is
+  still refused rather than silently dropped, because the approval card would
+  otherwise show a different order from the one sent.
+
+**Not modelled, or deliberately absent**
+
+- External data over MCP is built but no server is registered. The NSE MCP
+  servers were tried and removed because they repeatedly timed out. The
+  External data section stays hidden on `/agent/config` until a server is
+  added.
+- The order risk check still charges a buy its full value, so a margin order on
+  NFO, BFO, MCX or an intraday equity order can be refused when funds are short
+  of the full notional.
+- Web search requests now run on the web server's own event loop under the
+  default eventlet worker, which removes a way they could stall the server.
+
+### Sandbox
+
+- Cancelling a sandbox order that reserved no margin, such as one closing an
+  open position, no longer releases a recalculated margin and raises available
+  funds by an amount that was never taken (#2207).
+
+### Brokers
+
+- **Groww** - SL and SL-M orders use Groww's documented order types and SL
+  orders carry their limit price; cancel and modify report success only when
+  Groww confirms; the order book and trade book read every page, map the
+  exchange correctly (stocks such as ICICIBANK were shown as NFO), cover every
+  Groww status and no longer invent trades when Groww's trades call fails;
+  indices are EQ rows on NSE_INDEX and BSE_INDEX, BSE F&O and NSE commodity
+  symbols use the OpenAlgo format, and SENSEX and BANKEX quotes return data
+  (#2194).
+- **Flattrade** - SENSEX and BANKEX daily charts load (#2196); index rows are
+  typed EQ, stale BSE rows with no exchange are dropped, and history skips
+  invalid candles, the 09:14 pre-open bar and negative closing-session volume
+  that made the chart reject the whole history; a failed master contract
+  refresh keeps the existing symbols (#2198); an empty order book is no longer
+  logged at info level (#2206).
+- **Firstock and Tradejini** - a failed master contract refresh keeps the
+  existing symbols and is reported as failed instead of emptying the table
+  (#2198).
+- **5 Paisa** - duplicate symbol and exchange pairs reduced to one, about 600
+  BE-series stocks typed EQ, and a history range with no sessions returns
+  nothing instead of today's candle (#2195).
+- Option symbols whose underlying contains digits, ampersands or hyphens
+  (M&M, BAJAJ-AUTO, 360ONE) are parsed for Greeks, and a symbol with trailing
+  text is rejected (#2206).
+
+### Dependencies
+
+- `openalgo-charts` 2.6.0 to 2.6.4. No built-in chart id was added or removed.
+- No Python dependencies changed. The pinned `openalgo` SDK stays at 2.0.5.
+
+### Contributors
+
+- **@marketcalls (Rajandran R)** - release management; NSE index freeze limits
+  and their migration (#2218); the full-screen `/trading` terminal on
+  openalgo-charts 2.6.4 (#2216), Renko and Point & Figure settings (#2215) and
+  the restored glyph modules (#2217); reliable agent tool calls and chart
+  orders; the two flaky gthread-migration test fixes.
+- **@Kalaiviswa** - Groww alignment with Groww's API documentation (#2194);
+  5 Paisa master contract and history fixes (#2195); Flattrade BSE index daily
+  charts (#2196), master contract, history and refresh safety with Firstock
+  and Tradejini (#2198); Flattrade log noise and option symbols with special
+  underlyings (#2206); sandbox cancellation of zero-margin orders (#2207).
+
+## [2.0.2.7] - 2026-10-08
+
+### gthread Web Server Release
+
+247 commits since 2.0.2.6, excluding automated frontend build commits, 169 of
+them through the gthread branch (#2117). Full notes:
+[version-2.0.2.7-released.md](releases/version-2.0.2.7-released.md).
+
+**This release requires a database migration.** Run
+`cd upgrade && uv run migrate_all.py` after pulling.
+
+**Ubuntu servers: run `update.sh` once** to install `openscript`, `litellm`,
+`agno` and `ddgs`, a browser for Telegram /chart, and to set `.env` and `db/`
+back to owner-only.
+
+**Smart orders now refuse when the broker does not answer the position
+check.** `/api/v1/placesmartorder` returns an error and sends nothing in that
+case, where it used to place the full quantity as if you were flat.
+
+### Highlights
+
+- OpenAlgo can run under gunicorn's gthread worker, a real thread per request
+  from a fixed pool of 64, as an opt-in beside eventlet. eventlet stays the
+  default and an install that adds nothing to `.env` is left exactly as it is.
+  Races that only eventlet's lack of preemption made safe are closed for every
+  install.
+- The charting terminal moves to openalgo-charts 2.6.0 and OpenScript 0.8.1,
+  with a bottom bar, a trading-hours axis, a data window, drawings per symbol,
+  a price scale menu, right-click position actions, chart-wide undo and a
+  backtest equity view that shows the whole run.
+- A smart order no longer doubles or reverses a position when the broker does
+  not answer the position check, and updates no longer leave secrets readable
+  by every account on the server.
+- Fixes for Angel One, Kotak, Zerodha, Fyers, Shoonya, Flattrade, Groww and
+  five market data feeds.
+
+### Optional gthread web server
+
+OpenAlgo can now run under gunicorn's gthread worker, which gives every request
+its own thread from a fixed pool of 64, instead of eventlet. **eventlet stays
+the default.** An install that does not add `OPENALGO_WORKER_CLASS = 'gthread'`
+to `.env` keeps its service file, nginx configuration and dependencies exactly
+as they are, and an update does not switch anything. How to switch, check that
+it works and switch back: [docs/gthread/README.md](gthread/README.md).
+
+- **Ubuntu:** after 23:30 IST, `sudo bash install/switch-worker.sh --to gthread`.
+  The script backs up the service file, checks the result and puts the old one
+  back if OpenAlgo does not come up. It refuses to restart during the trading
+  day unless given `--force`.
+- **Docker:** set the line in `.env`, add `stop_grace_period: 45s` to the
+  OpenAlgo service in `docker-compose.yaml` (a gthread stop gives open requests
+  and running strategies up to 30 seconds, and Docker would otherwise cut it off
+  at 10), and recreate the container.
+- `OPENALGO_WORKER_CLASS` is the only new setting. The thread count is fixed.
+
+**Further fixes from review.** Historify no longer holds up the rest of
+OpenAlgo while it waits to write to its database, cancelling a download paused
+on its last symbol no longer leaves it stuck, and a download that finishes
+while you pause or resume it is still shown as finished. A sandbox funds change
+that fails no longer blocks the sandbox database or saves half of an order
+change, and cancelling a sandbox order says so when its margin could not be
+released. Under gthread, a Definedge order the broker answered with a rate
+limit is not sent a second time, and is not reported as refused before sending,
+because it may have reached the broker. The Action Center explains that a
+delayed split or basket order may still be sending. The market data service is
+started again if its first start fails, and one started while OpenAlgo was
+stopping is shut down with it. Chartink tries again to put back scheduled jobs
+it could not restore after a restart. The switch script leaves your previous
+setup as it was when it cannot back up or write the service file. The guide
+now covers each platform and what to check before running continuously.
+
+**What gthread refuses that eventlet waits for.** A request that would wait too
+long is answered with a sentence instead: a broker rate limit that would hold a
+request more than about 10 seconds (HTTP 429, nothing sent), a second order on
+the same symbol still waiting after 30 seconds, a live and sandbox mode change
+still waiting after 30 seconds (HTTP 409), and caps on long-lived streams
+(live status on the Python Strategies page, remote MCP, agent chats). A Flow workflow whose
+Delay and Wait Until steps add up to more than 10 seconds answers at once (HTTP
+202) and runs in the background, up to 16 waiting on a Delay and 4 on a Wait
+Until at the same time; a refused one is shown in its execution history. The
+full list is in the guide above. None of this happens on eventlet.
+
+**Only under gthread, as eventlet already behaved or as the web page already
+did:**
+
+- Python strategies that were running when the server stopped are started
+  again when it comes back, as after an eventlet restart.
+- The Telegram live and sandbox mode buttons start or stop the sandbox engine
+  and square-off, as the web toggle does.
+- Chartink intraday square-off jobs are put back after a restart, for
+  strategies that are switched on, and scheduled starts, stops and square-offs
+  still run when they reach a thread up to five minutes late.
+- Action Center: approving an order another screen already approved or
+  rejected answers 409 with a sentence, and an order the broker pacer refused
+  before sending goes back to the pending list to be approved again.
+- IIFL: an order write answered with a rate limit is not sent a second time,
+  and a cancel or modify whose failure came back inside an HTTP 200 is reported
+  as a failure.
+- Docker: the container starts the market data service again if it stops
+  (after 1 second, then longer if it keeps stopping, up to 30 seconds), and
+  stops it within 5 seconds of OpenAlgo stopping. The container's first process
+  is now the start script, which passes a stop or an interrupt on to OpenAlgo;
+  other signals no longer reach it.
+
+**Changes on every install, eventlet included:**
+
+- The in-process market data client keeps reconnecting after a drop, every 30
+  seconds at most, instead of giving up for good on the fifth; it logs a short
+  warning every ten failed attempts.
+- Telegram: a bot token Telegram rejects is reported in a sentence instead of
+  an HTTP status, a check that gets no readable answer from Telegram counts as
+  failed instead of storing the token unchecked, and Start while the bot is
+  still starting or stopping is refused instead of starting a second copy.
+- Force master contract download while the login download is still running
+  answers 409 with a sentence instead of starting a second download over it.
+  Historify refuses to retry a download that is still running, or was
+  cancelled a moment ago and has not stopped yet.
+- Action Center: an approval whose send could not be recorded is put back in
+  the pending list and the operator is told it was not sent.
+- Action Center: an approved order that a restart or crash cut off while it was
+  being sent is shown as not confirmed, with a note that it may or may not have
+  reached the broker and to check the broker's order book before placing it
+  again. OpenAlgo never sends it again, and the page offers no way to. An order
+  still being sent is shown as Sending, with no note; only one still unanswered
+  two minutes after its approval, longer than any send takes, is shown as not
+  confirmed. The All Orders tab lists every order, not only the pending ones.
+- Each browser tab keeps one live update connection, shared by every page in
+  it. The Action Center, WhatsApp and Historify pages used to open a second
+  one, and Historify showed every order alert twice while it was open.
+- A sandbox GTT leg whose position has another order in progress fires on the
+  next tick instead of holding up every other tick until that order finishes.
+- The system report shows the web server, the one `.env` asks for, the request
+  threads, where the market data proxy runs and whether it is running. The
+  admin Diagnostics page shows the same details in a Web server card, in plain
+  words, and its uptime in hours and days. Threads free counts the request
+  threads that are idle, and none while requests are waiting.
+- The option chain, Greeks, IV, OI, max pain, volatility surface, straddle,
+  GEX and Strategy Builder tools, the Arbitrage spread order and the portfolio
+  tearsheet download show the server's own sentence when a request is refused
+  because the broker is busy or a limit was reached, instead of a generic
+  error or a status code. Every other failure shows what it showed before.
+- On a stop, the server waits up to 15 seconds for the market data proxy
+  process to exit before it exits itself, instead of leaving it to systemd.
+- Saving broker credentials refuses a value containing a line break (HTTP 400)
+  instead of writing it into `.env` as two lines.
+- Jainam XTS and Wisdom: the order book, trade book, positions and holdings no
+  longer fail on a server whose Python has no Tk.
+- A master contract reload clears the cached option strikes, and an empty
+  strike lookup is no longer cached.
+- Many races that could double a sandbox fill, a settlement or an alert are
+  closed. When requests do not overlap, the outcome is exactly as before.
+- Removed `services/telegram_bot_service_fixed.py` and
+  `services/telegram_bot_service_v2.py`, which nothing imported.
+- Motilal Oswal, Pocketful, Tradejini and Nubra: quote and market depth
+  requests answer as soon as the broker has sent everything they read, instead
+  of always waiting a fixed time. The answers are the same; they come sooner.
+- Pocketful: other requests no longer queue behind the market data feed while
+  it connects. A quote asked for after the feed dropped is answered from a new
+  packet, never from one left behind by an earlier request.
+- OpenScript: Stop reports "closed and stopped" only when the run confirms that
+  its position was closed. A run that crashed, or was stopped before its
+  closing order filled, is still marked stopped, and Stop now says it could not
+  confirm the close and asks you to check your positions. A run started before
+  this update cannot confirm, so its first Stop afterwards says so even when it
+  did close. Before it measures what it holds, Stop now cancels every order of
+  the run still working at the broker and counts the fills that came of them,
+  so an entry that filled a moment before Stop is closed, and a resting limit
+  or stop order cannot fill after the run has gone. If an order will not
+  finish, the run keeps running and says which order to check. Two Stops at
+  the same moment no longer lose each other's confirmation.
+- `install/update.sh` updates an instance made by `install-multi.sh` when run
+  from inside it, and restarts that instance's service. It used to treat such
+  an instance as a development checkout and never stopped or started its
+  service. A server that also has a single install at `/var/python/openalgo`
+  keeps updating that one, as before. Run from another OpenAlgo checkout, such
+  as a development clone on the same server, it updates that checkout and
+  leaves every instance and its service alone, as before.
+- Restarting OpenAlgo no longer writes a false error with a traceback from the
+  market data client. While OpenAlgo is stopping, the client does not try to
+  reconnect. A market data service that is not accepting connections is
+  reported as a one-line warning instead of a traceback, and after 12 attempts
+  in a row, about a minute, as one error saying that live prices and
+  tick-driven stops are not updating until it is back.
+- Upstox: when the Upstox login expires overnight, the market data feed no
+  longer fills the log retrying a link Upstox has already refused. It writes
+  one warning saying to log in to Upstox again, retries quietly, and says so
+  when the feed is back after the next login.
+- Historify gives new watchlist symbols, downloads and schedule runs their IDs
+  from counters kept in its database, so two requests at the same moment can
+  no longer take the same ID. The counters are created for an existing
+  database by the database upgrade (`upgrade/migrate_historify_sequences.py`,
+  run by `migrate_all.py`) and checked again every time OpenAlgo starts. That
+  check also moves a counter past IDs an older version used, so going back to
+  an older release and returning no longer leaves Historify unable to add
+  symbols or store data for new ones. `--status` reports what it would change
+  without changing it.
+
+**Going back to an older release.** A service switched to the launcher starts
+through `install/openalgo-gunicorn.sh`, which older releases do not contain. Run
+`sudo bash install/switch-worker.sh --restore` before checking out an older
+revision; it puts the saved service file back and sets `.env` back to eventlet.
+Coming back afterwards needs nothing extra for Historify: its ID counters are
+checked again on the first start.
+
+**Still not modelled.** The sandbox margin reconcile does not count margin held
+by open and trigger-pending orders (unchanged from before).
+
+### Charting terminal on openalgo-charts 2.6.0 and OpenScript 0.8.1
+
+`/trading` moves from openalgo-charts 2.5.1 to 2.6.0, and OpenScript from 0.5.0
+to 0.8.1, both the compiler in the browser (`openalgo-script`) and the engine
+that runs strategies on the server (`openscript`).
+
+- **Heikin Ashi, Renko, Range Bars and Line Break are formed by the chart from
+  the time bars**, so a brick appears the moment the tick that completes it
+  arrives, and a tick back takes it away again until the bar closes. They used
+  to be rebuilt from scratch on every tick. **Point & Figure and Kagi** join the
+  chart type menu. The brick, range or reversal is still sized from the
+  instrument's price when the chart opens (about 0.15 percent of the last
+  close), and the Price tab of the chart settings now shows it with the
+  transform's other options (reversal boxes, lines to break, box size mode). A
+  size you set is kept for that instrument and chart type, not for the pane, so
+  it never follows the pane onto another symbol. Saved charts and workspaces
+  open as before.
+- **Replay on these chart types steps through the time bars**, and the bricks
+  form as each bar is revealed. The replay starts from the bar that completed
+  the brick you picked, and the volume under a brick counts only bars already
+  revealed.
+- **Compute on.** A study on a transformed chart has a Compute on row in its
+  settings: Chart bars (the bricks or candles drawn, as before) or Underlying
+  bars (the time bars, each value shown at the brick it was read on). The
+  choice is saved with the study and survives a chart type change.
+- **A Timeframe row on 29 built-in studies**: the moving averages, Bollinger,
+  Keltner, Donchian, Envelope, Supertrend, Parabolic SAR, ATR, RSI, MACD,
+  Stochastic, Stochastic RSI, Williams %R, CCI and ADX. It offers Chart interval
+  and your broker's intervals; set, the study is computed on the chart's bars
+  folded into that interval, a value appears once its period closes and never
+  moves, and the legend names the interval (`EMA 9 close 1h`). The broker's
+  monthly interval is not offered there, because the chart cannot fold to it.
+  A setting the chart refuses, such as a timeframe on a Renko chart's own
+  bricks, keeps the study on the chart without drawing it, and says why.
+- **Seven new studies**: ZigZag, 52 Week High/Low, Zero Lag EMA, Variable Index
+  Dynamic Average, Elder-Ray Index, Schaff Trend Cycle and Volatility Squeeze
+  (112 built-ins).
+- **Two drawing tools** in a new Volume studies group on the rail: Anchored
+  VWAP and Fixed Range Volume Profile (87 tools). Objects panel rows name every
+  drawing as the rail does ("Anchored VWAP", "Trend Line").
+- **OpenScript studies draw what 0.5.0 could not**: a band whose colour the
+  script computes per bar, and every grid a study declares, each in the corner
+  its own `position` names.
+- **Loads lighter.** The side panels (watchlist, option chain, alerts,
+  strategies, scripts) and the chart's forms (alerts, chart settings, study
+  settings, study picker, symbol search, order ticket) load when first opened.
+  Less JavaScript loads before `/trading` draws its first chart than before
+  this update, although the chart engine itself grew.
+- An alert on a transformed chart can now fire on several bricks that one bar
+  completes, each delivered with its own numbers.
+- The chart's right-click menu no longer closes when the toolbar's own row
+  scrolls, which could take it away the moment it opened; a scroll that moves
+  the chart still closes it.
+
+**OpenScript 0.6.0 to 0.8.1, what a script author meets.** A mode written as
+the third argument of `req.timeframe` (or the fifth of `req.symbol`) is now
+read; it used to be ignored and run as `"confirmed"`. A `"lookahead"` read in
+a backtest reads a higher timeframe bar's final value from its first bar. A few
+spellings that compiled are now refused with a code and a fix: an `input()`
+inside a field fixed before bar 0 that is not the whole value (OS3025), and a
+plot `style` written from an input (OS3026). Results can differ in their final
+bits from 0.5.0's, from the engines' exact arithmetic.
+
+**On the server.** A strategy that reads a minute or hour timeframe with
+`req.timeframe` now runs; 0.5.0 refused every such program. A daily, weekly or
+monthly read, and `session.isLastBar`, are refused at start with a sentence
+naming them, because the server cannot answer them yet; before, they would
+have read nothing on every bar.
+
+**What to do after pulling.**
+- Open and save again, in `/trading`, any OpenScript strategy that writes a
+  request's mode positionally. The server runs the program saved with the
+  script, which keeps the mode the older compiler gave it.
+- On Ubuntu, run `update.sh` once; it installs `openscript` 0.8.1 from the
+  requirements.
+
+**Still not modelled.**
+- An OpenScript alert that waits for its bar to close is not announced on a
+  transformed chart, as before this update.
+- A study alert with no frequency judges a bar once, when the bar first
+  appears; a crossing later inside the same bar waits for a frequency that
+  watches for it (on bar close, or every update). This is the chart's rule on
+  every chart type.
+- On a transformed chart whose loaded history has formed no element at all,
+  the first bar to complete one is not judged by a study's alerts; every bar
+  after it is. The chart library fixes this in its next patch.
+
+**Dependencies.** `openalgo-charts` 2.5.1 to 2.6.0, `openalgo-script` 0.5.0 to
+0.8.1, `openscript` 0.5.0 to 0.8.1.
+
+### Charting terminal: bottom bar and trading hours
+
+- **A bottom bar under the chart grid**, one for the whole grid, following the
+  chart you last clicked. It costs 28 pixels of height in any layout.
+  - **Ranges** 1D, 5D, 1M, 3M, 6M, YTD, 1Y, 5Y and All pick the nearest
+    interval your broker offers and load the history needed. When the broker
+    has less history, a message says from which date the chart starts.
+  - **Go to** jumps to a date or a date range, loading older history if it is
+    needed.
+  - **Auto-fit, Log and Percent** in one click, saved with the chart's settings.
+  - **Market status** (open, pre-open, closed, holiday, and when it next opens)
+    and a live IST clock, which also opens the timezone choice.
+- **The time axis follows trading hours and holidays** from your admin's market
+  timings and OpenAlgo's holiday calendar, including MCX's evening session and
+  special sessions, with pre-open shaded. Crypto runs round the clock. If the
+  timings cannot be read, the chart draws exactly as before.
+- Nothing to do after pulling. Saved charts and workspaces open as before.
+
+### Charting terminal: drawing tools
+
+- **The active drawing tool's icon follows the pointer**, so you always know
+  what a click will draw.
+- **Drawings stay with the symbol they were drawn on.** Switch a chart to
+  another symbol and back, and your lines come back. Drawings saved before this
+  update move to the symbol each chart was showing, once, by themselves.
+- **Copy, cut and paste drawings** with Ctrl+C, Ctrl+X and Ctrl+V, across
+  charts and browser tabs, also from the right-click menu. Text boxes, dialogs
+  and the order ticket keep these keys.
+- **Remove all drawings** asks first and one Ctrl+Z brings them back. Hide,
+  lock, delete and select all are in the trash button's menu. Order and
+  position lines are never touched by any of these.
+- **Eraser** (in the cursor button's menu), and **magnet weak and strong**.
+- **A properties bar beside the selected drawing**: colour, thickness, style,
+  fill and opacity, extend left and right, Fibonacci and Gann levels, bring to
+  front, send to back, duplicate, hide and lock. It floats over the chart and
+  takes no space from it.
+- **Double-click a rail tool to keep it** until Esc, and each tool group shows
+  the tool you last used there.
+
+### Charting terminal: data window, chart states and replay
+
+- **Data window** on the right rail: the bar's open, high, low, close, volume
+  and open interest, and every study's values, at the crosshair (or the latest
+  bar). It takes width only while open.
+- **A chart says what is happening, on the chart.** Loading dots appear only
+  when a load takes more than a moment. "No data for SYMBOL on INTERVAL" and
+  "Could not load SYMBOL on INTERVAL" cards explain the cause in plain words and
+  offer Try again, while the previous chart stays usable. These replace the
+  pop-up messages for those cases.
+- **Replay:** the start bar's date and time while you pick it, a clock showing
+  the replayed bar's date and time in IST, and a step count while a bar forms.
+  Esc cancels picking a start bar.
+- Zoom and autoscale animations are off when your system asks for reduced
+  motion.
+
+### Charting terminal: price scale
+
+- **Right-click the price scale** for its own menu: auto-fit, fit to the main
+  prices only, invert, reset, Linear, Logarithmic, Percent or Indexed to 100,
+  and move the scale to the left or right.
+- **Price level lines with tags on the scale**: previous close, day high, day
+  low, bid and ask, each switched on separately (all off by default, so charts
+  look as before). Bid and ask come from the depth the chart already receives.
+  A level with nothing behind it says "no data" instead of drawing a wrong line.
+- **Shortcuts** on the chart under the pointer: Alt+A auto-fit, Alt+L
+  logarithmic, Alt+P percent, Alt+1 indexed to 100, Alt+I invert, Alt+R reset.
+- A chart whose saved settings had auto-fit off no longer opens on an empty
+  scale.
+
+### Charting terminal: right-click actions and chart-wide undo
+
+- **Right-click a study** (its line, its legend or its pane) for its settings,
+  Remove, and on a study pane Move pane up, Move pane down and Collapse or
+  Expand. The price pane stays on top.
+- **Right-click the chart** for Alerts..., and, when the symbol has something
+  open: Cancel orders on SYMBOL (n), Close position, Close half and Reverse
+  position. Every one asks first, naming the symbol, side, quantity and
+  product, and says whether it goes to your broker or, in analyzer mode, to the
+  sandbox.
+  - Cancel and Close are the same actions as the positions and orders panel.
+  - Close half is one market order for half the position in whole lots. It is
+    sent only if the position is still what the menu showed.
+  - Reverse closes the position, then opens the order ticket filled in for the
+    other side. The new position is entered only when you place that order.
+    Delivery (CNC) positions are not reversed.
+- **Undo and redo for the whole chart** (Ctrl+Z, Ctrl+Y): drawings, studies
+  added, removed or edited, pane moves, scale, chart type and interval. Orders
+  are never undone.
+
+### Charting terminal: faster everyday work
+
+- **Type on a chart to change it.** A letter opens symbol search with that
+  letter typed; a digit opens a small interval box ("5" then Enter is 5m, also
+  1h, D, W, M), accepting only your broker's intervals. Fields, dialogs and the
+  order ticket keep their keys.
+- **Comparisons:** each compared symbol shows its value and change in the
+  legend, can be hidden without removing it, and has Retry if its history
+  failed. Four scales: Price (on the chart's own price axis), Percentage,
+  Indexed to 100 and Own scale. Comparisons saved before this update open as
+  Own scale and look exactly as before, because that is how the old "Price"
+  drew them.
+- **Resize the charts in a grid** by dragging the gaps between them (or with
+  the arrow keys); double-click a gap to go back to the layout's sizes. Sizes
+  are saved with the layout, and older layouts open at their usual sizes.
+- **Clearer button labels** on the toolbar and the rails: the name, the
+  shortcut and one line on what it does, also on buttons that are greyed out.
+- **Delete asks first** for study templates and saved workspaces, and a study
+  template can be updated from the current chart.
+- **Download CSV** lets you choose all loaded bars or only those on screen,
+  which studies to include, and comparison closes. Pressing Download straight
+  away writes the same file as before.
+- **Study inputs:** prices and times can be picked by clicking the chart, and a
+  number outside the allowed range is explained beside the field.
+
+**Still not modelled.** A saved named workspace keeps a comparison scale only
+as Price or Percentage: Price reopens as Own scale and Indexed to 100 as
+Percentage. The unnamed grid keeps all four. The chart library's workspace
+format gains the other two in its next patch.
+
+### Charting terminal: backtest equity and drawdown
+
+- **A backtest's results now sit right under Run backtest**, above the
+  settings, so a run's figures are visible without scrolling.
+- **Equity, Drawdown and Trades tabs** under the figures. Each curve gets the
+  panel's full chart height, drawn by the same chart engine as the terminal:
+  equity is green above the capital the run started with and red below it,
+  and drawdown fills downward from zero in red, so the deepest point of a run
+  is the lowest point of its chart. The tab you last chose is remembered.
+- **The whole run, on one screen.** Equity and drawdown show the full period
+  however long the run, compressed to the chart's width with every peak and
+  trough kept. Equity uses the chart's whole height on its own range, with a
+  dashed "Start" line at the starting capital, and a drawdown strip under it on
+  the same dates. Before, a long run on one-minute bars showed only its last
+  few hours, squashed against the starting capital.
+- **A reversal is one mark.** When a strategy closes one side and opens the
+  other on the same bar, the chart shows "Short -2" (or "Long +2") instead of
+  "Exit long -1" and "Short -1" stacked on one candle: the position the bar
+  ended in, and the units it took to get there. Two entries on one bar and
+  exits on their own keep their own marks.
+- **Written the way a trader reads them.** The equity axis is in rupees grouped
+  the Indian way and compacted to lakh and crore (₹1.08L), the drawdown axis
+  is a percentage of the high it fell from, and times are in the instrument's
+  hours. A line above each chart says it in words: "Equity ₹1,10,968
+  +₹11,400 (+11.45%) from ₹99,568 at the start", "Deepest drawdown -₹2,283
+  (-2.09%) on 04 Sept 2026, 09:00". The current-value tag is green above the
+  starting capital and red below it.
+
+### Long-running memory and resource cleanup
+
+- The Windows and macOS/Linux Docker runners allow 45 seconds for container
+  shutdown, including containers created before the runner update. The gthread
+  guide now covers fresh installations and the required post-install switch.
+- Bound authentication failure fingerprint storage and the Strategy Module's
+  pending order-update work. A slow update worker applies backpressure through
+  the existing bounded event bus instead of retaining an unlimited second queue.
+- Pocketful reconnects stop the previous heartbeat, share one retry loop, and
+  interrupt retry waits on disconnect. Logout during a token read cannot open
+  a replacement feed.
+- Flow retains failed subscription releases for retry. Delete and deactivate
+  return 503 while release is pending, or 409 while the workflow is executing;
+  shared Flow subscriptions remain until their last workflow releases them.
+- Leaving the WebSocket test page closes its socket and cancels reconnects.
+  Master Contract polling stops at completion, permits one status request at a
+  time, and aborts that request when the page closes.
+
+### Agent: newer models and four new providers
+
+The Agent's provider and model lists at `/agent/config` come from LiteLLM, which
+moves from 1.99.0 to 1.104.0. Nothing to configure: models you have already
+added keep working as they are.
+
+- **Four new providers** in the provider grid: Eden AI, Nadir, Qwen Cloud and
+  Qwen AI Platform. Each needs an API key from that provider. Eden AI and Nadir
+  route to other vendors' models, so they list no models of their own: type the
+  model name when you add one.
+- **Newer models across the existing providers**, among them Claude Opus 5.5,
+  Claude Fable 5.1, GPT-6 Sol, Luna and Astra, Gemini 3.8 Flash, the Grok 4.20
+  family and the Qwen 3.8 models. The model picker shows their context window
+  and price as before.
+- **ChatGPT Plus or Pro**: `gpt-5.5` and the three `gpt-5.6` variants now come
+  from LiteLLM itself, with its context windows. `gpt-6-astra` is still added by
+  OpenAlgo so the picker shows it even when the server cannot reach GitHub.
+- **The model list depends on the server reaching GitHub.** LiteLLM downloads
+  its current model list when the app starts and falls back to the list shipped
+  with the package if that fails, so a server without internet access shows a
+  shorter list. This was already true before this release; it is written down
+  now because it explains why two installs on the same version can show
+  different models.
+
+### Fixed
+
+- **A strategy's Long, Short and Exit marks stayed on the chart after the
+  strategy was removed.** Backtest from the Scripts panel adds the strategy to
+  the chart and marks the run's fills on it; removing the strategy took its
+  lines away but left the marks. Now removing it takes its marks down too, and
+  so does closing the Backtest panel. Under Run backtest, "Clear marks (N)"
+  removes them at any time, and "Show trades on chart" (remembered in this
+  browser) runs the report without drawing on the chart at all.
+- **The assistant could fail part way through an answer when a reasoning level
+  was set on GPT-5.4 or newer models** (#2081), with "Cannot run the event loop
+  while another loop is running", and only sometimes. It happened on the
+  default web server (eventlet): the library the assistant talks to models
+  through ran a second internal loop on the same thread at the wrong moment.
+  Those steps now run on a thread of their own, so reasoning at Low, Medium and
+  High works on these models. Installs on the optional gthread web server were
+  not affected and are unchanged.
+- **The assistant on /trading could fail while /agent worked.** The chart
+  panel had no model picker, so it always ran the default model. When that
+  model's key had stopped working it answered "OpenAI did not accept the API
+  key for this model", while /agent kept working on a model picked by hand.
+  The chart panel now has the same model and reasoning picker as /agent, and
+  the chosen model is remembered in this browser and shared by both. A
+  remembered model that is later disabled or removed falls back to the default.
+- **An update left your secrets readable by every account on the server.**
+  `install/update.sh` opens the whole install with `chmod -R 755` and never
+  closed `.env` again, so after each update your `.env` (app keys, broker
+  credentials) and the databases in `db/` could be read by any local account.
+  This hit every server layout, and since this release also instances made by
+  `install-multi.sh`, which the updater now recognises. The updater now sets
+  `.env` and every file in `db/` back to owner-only, as a fresh install does.
+  Running the updater once fixes an existing server.
+- **A service switched to gthread could not start after going back to an
+  older release.** The switched service file started OpenAlgo only through
+  `install/openalgo-gunicorn.sh`, which older releases do not have, so a
+  rollback without `install/switch-worker.sh --restore` first left the service
+  restarting in a loop. A service switched from now on starts OpenAlgo on
+  eventlet exactly as before the switch when the launcher is missing, and says
+  so in the service log. A service switched earlier gets this by running
+  `--restore` and switching again.
+- **WhatsApp logged out after every restart.** The paired session was saved
+  once, at pairing, so each restart brought back the pairing-day copy and
+  WhatsApp logged the device out a few seconds later. Alerts then failed with
+  "WhatsApp is not paired or not connected" until you paired again. The bot now
+  saves its session after each login, every 5 minutes and when OpenAlgo stops.
+  A save never brings back a device you unlinked. When WhatsApp does log the
+  device out, the /whatsapp page, alerts and Flow's WhatsApp node say so and
+  ask you to pair again, and the bot no longer retries the rejected session on
+  every start.
+- **A smart order could double or reverse a position when the broker did not
+  answer the position check.** A smart order reads your open position from the
+  broker, compares it with the position size you asked for, and places the
+  difference. On every supported broker, a read that failed (a network error,
+  an expired session, the broker answering with an error, a reply that could
+  not be read) was taken to mean "no position". The order was then sized as if
+  you were flat: an entry or a flip placed its full quantity on top of the
+  position you really held, and an exit reported "no open position" and closed
+  nothing. Now a failed read sends no order and answers "OpenAlgo could not
+  read your open position from your broker, so no order was sent. Check your
+  positions and try again.", with your broker's name in it. An empty position
+  book is still read as flat, and a read that works places exactly the order
+  it placed before. An error from the broker is read as an empty book only
+  on brokers that answer an empty book with an error message, and only from
+  that message: on Dhan, Zerodha, Upstox, Angel One and Fyers, among others,
+  an error always refuses. On IndMoney and Groww, an F&O read that
+  fails refuses F&O smart orders while equity smart orders go ahead. On
+  Alice Blue, "Failed to retrieve the position book" now refuses, the same as
+  its code EC919. This covers `/api/v1/placesmartorder` and everything that
+  calls it (TradingView and other alerts, the order nodes in Flow that place
+  a smart order, Python strategies), and the close button on the Positions
+  page. Sandbox mode is not affected: it reads positions from the sandbox.
+  Not changed by this fix: a check that only reads your position and places
+  nothing (`/api/v1/openposition`, and the Open Position and Position Check
+  nodes in Flow) still reads a failed read as no position on most brokers, so
+  do not let such a check decide an order while your broker is not answering.
+  On CompositEdge, 5 Paisa (XTS), IIFL, Wisdom Capital and Groww the smart
+  order reads every position as flat even when the read works, so on those
+  brokers do not rely on a smart order to adjust or close a position you
+  already hold until that is fixed separately. Nothing to do after pulling.
+
+- **Ubuntu installs on 2.0.2.6 could not run OpenScript strategies or the
+  agent.** `requirements-nginx.txt`, which `install.sh`, `install-multi.sh` and
+  `update.sh` install from, was missing `openscript`, `litellm`, `agno` and
+  `ddgs`. The OpenScript editor worked, but running a strategy on the server
+  failed, and so did the first agent chat, while the site itself looked
+  healthy. After pulling, run `update.sh` once more: it installs the four
+  packages and changes no version you already have. Docker and the development
+  server were not affected. `requirements.txt` gains the same four, and a CI
+  test now fails whenever `pyproject.toml` has a library the requirements files
+  lack.
+- **Telegram /chart never drew a chart on most Ubuntu servers.** It answered
+  "Failed to generate charts" every time. The images are drawn by a headless
+  Chrome or Chromium running as the OpenAlgo service account, and the install
+  scripts set up Ubuntu's `chromium-browser`, which installs a snap. A snap
+  cannot start as a service account (it needs a home the account can write),
+  so every render failed with "The browser seemed to close immediately after
+  starting". `install.sh`, `install-multi.sh` and `update.sh` now install
+  Google Chrome on amd64, or the distribution's own Chromium where it is a real
+  package (Debian, Raspberry Pi OS, Fedora, EPEL, Arch), and never the snap.
+  After pulling, run `update.sh` once: it installs a working browser if the
+  server has none, and changes nothing if it already has one. On arm64 Ubuntu
+  no packaged Chromium can run as a service, so /chart still cannot draw there;
+  use Debian, Raspberry Pi OS or the Docker install. Docker installs were not
+  affected.
+
+### Brokers
+
+- **Angel One:** an empty or unreadable order response is recovered from the
+  order book by its order tag instead of being reported as a rejection, and is
+  never resent; history requests use IST windows (#2176).
+- **Kotak:** order tags for the September 2026 API (#2145), then a unique tag
+  per order, since a fixed one rejected every order after the first (#2178,
+  #2177).
+- **Zerodha:** in-flight statuses such as `OPEN PENDING` and `TRIGGER PENDING`
+  read as open instead of inheriting the previous order's final status (#2185);
+  blank master contract names are filled from the trading symbol (#2123).
+- **Fyers:** TBT 50-level depth indexed by level (#2122), the TBT socket's
+  credentials and the published index names (#2139, #2140), index and
+  government bond rows typed as EQ (#2124), and the existing symbols kept when
+  a download fails (#2108).
+- **Shoonya:** NSE stocks appear in symbol search again (#2164), and invalid
+  history candles are repaired so intraday charts load (#2154).
+- **Flattrade:** basket margin reported after hedging (#2156).
+- **Groww:** position prices reported in the rupees Groww sent (#2173).
+- **Feeds:** Firstock, Pocketful and RMoney subscriptions batched and a
+  Pocketful watchdog (#2176), a data-stall watchdog for 5 Paisa XTS (#2155),
+  and HDFC Securities publishing every subscribed mode (#2124).
+- **Dhan sandbox:** well-formed candles so the chart loads, and an empty
+  history instead of a crash (#2114, #2057).
+- The navbar no longer overflows between the xl and 2xl breakpoints (#2119).
+
+### Dependencies
+
+Security updates for every open advisory. Nothing to do beyond the usual
+update; no behaviour change is expected.
+
+- `PyJWT` 2.13.0 to 2.15.1 (HMAC key validation, JWKS fetching, malformed and
+  deeply nested tokens). OpenAlgo itself calls none of these: its remote MCP
+  tokens are signed and checked with `joserfc`.
+- `tornado` 6.5.8 to 6.5.10.
+- `urllib3` 2.7.0 to 2.8.0.
+- `axios` 1.18 to 1.20.0 in the frontend.
+- `litellm` 1.99.0 to 1.104.0, for the Agent. See *Agent: newer models and
+  four new providers* above.
+- `Werkzeug` 3.1.8 to 3.1.9. On a Windows install, a request for a static file
+  named after a Windows device with a trailing colon (`nul:`) got past the path
+  check every file route relies on; 3.1.9 refuses it. Linux and Docker installs
+  were not affected.
+- `multidict` 6.7.1 to 6.9.1 (a memory reference leak in set operations on
+  header views). It is now pinned in the requirements files, so an existing
+  install upgrades it on the next update rather than keeping the old one.
+- Frontend: `probe-image-size` 7.4.0 and `source-map-js` 1.2.2 (CPU
+  exhaustion from crafted input), `postcss-selector-parser` 7.1.6, and `katex`
+  0.18. KaTeX is a dependency of the chat UI library that OpenAlgo never loads,
+  so no page changes.
+- Frontend code editor: `@uiw/react-codemirror` and `@uiw/codemirror-themes`
+  4.25.4 to 4.25.12, with the CodeMirror 6 core they sit on (`view` 6.43,
+  `state` 6.7, `language` 6.13). These draw the strategy editor and log viewer
+  at `/python`, and the JSON views in Playground, Analyzer, Logs, TradingView
+  and GoCharting. Nothing changes on screen.
+- **Not fixed:** `braces`, used only by the frontend test tools, has an open
+  advisory (GHSA-vfj7-8cjw-p6xm) with no patched release yet. It never reaches
+  a browser or the server.
+
+### Contributors
+
+- **@marketcalls (Rajandran R)** - release management; the gthread web server
+  (#2117) and its audit, race fixes, refusals and guide; the charting terminal
+  on openalgo-charts 2.6.0 and OpenScript 0.8.1 (#2162) and its bottom bar,
+  drawings, data window, price scale, right-click actions, undo and backtest
+  equity; the smart order position read fix; OpenScript Stop confirmation;
+  install fixes (#2115, #2144, #2165, #2166); WhatsApp session persistence
+  (#2167); agent fixes (#2081) and LiteLLM 1.104.0; dependency security
+  updates.
+- **@Kalaiviswa** - Angel One, Firstock, Pocketful and RMoney (#2176); Zerodha
+  (#2185, #2123); Kotak order tags (#2145) and the 5 Paisa XTS watchdog
+  (#2155); Shoonya (#2164, #2154); Flattrade basket margin (#2156); Fyers and
+  HDFC Securities (#2139, #2140, #2124); the Historify gthread audit (#2142);
+  Dhan sandbox candles (#2114).
+- **@vibecoding-skills (Harsh Dattani)** - Groww position prices (#2173);
+  Fyers symbols kept on a failed download (#2108).
+- **@arsalanansari17** - a unique Kotak order tag per order (#2178).
+- **@Azhagesan-dev (Azhagesan)** - Fyers TBT 50-level depth (#2122).
+- **@samadarsh (Adarsh)** - the navbar overflow fix (#2119).
+
+## [2.0.2.6] - 2026-09-23
+
+### OpenScript and Chart Alerts Release
+
+48 commits since 2.0.2.5, excluding automated frontend build commits. Full
+notes: [version-2.0.2.6-released.md](releases/version-2.0.2.6-released.md).
+
+**This release requires a database migration.** Run
+`cd upgrade && uv run migrate_all.py` after pulling.
+
+**Zerodha MCX quantity is now in units.** A script sending MCX orders through
+`/api/v1/` on Zerodha must send 100 for one lot of CRUDEOIL, not 1, as on every
+other broker. Re-download the master contract after upgrading (#1998).
+
+### Highlights
+
+- OpenScript arrives on `/trading`: a language for studies and strategies,
+  written in a panel on the chart, compiled on every save, backtested in the
+  browser beside the editor, and run on the server as one deployment per
+  instrument and interval, with Pause, Stop and restart. A script can only name
+  what the language gives it, so it has no way to make a network call or reach
+  into the page.
+- Chart alerts reach somebody who is not looking at the chart: a sound, a
+  desktop notification, Telegram or WhatsApp chosen per alert, a log that
+  survives the tab being closed, and firing when the price is reached rather
+  than when the candle closes.
+- The charting terminal moves from openalgo-charts 2.2.0 to 2.5.1, with chart
+  arithmetic over instruments, saved workspaces, comparisons, replay and open
+  interest studies.
+- An unconfigured freeze quantity no longer refuses every scalping order on
+  MCX, BFO and CDS, and five Noren-based feeds that could go silent while still
+  answering heartbeats now reconnect.
+
+### Added
+
+- Scripts panel on the `/trading` right rail for writing OpenScript studies and
+  strategies. Every save compiles and shows the diagnostic's code, line and fix
+  against the line. Scripts live in `strategies/openscript/`, gitignored and
+  inside the Docker volume, and are served as plain text, never as JavaScript.
+  A study written here has its own section in the indicator picker, and its
+  legend row opens its source.
+- Backtest a strategy from the right rail, in the browser, on the chart's own
+  instrument and interval, with equity and drawdown on one time axis.
+- Run a compiled strategy on the server. Orders go through the platform's own
+  order path, so the platform-wide analyzer setting decides where they go; a
+  run whose destination changes while it holds a position stops and names what
+  is open.
+- Deploy one strategy on many instruments. Pause ends the process and leaves the
+  position; Stop closes what the run holds and then ends it. A strategy left
+  running comes back after a restart.
+- Choose per alert how to be told: a sound and a desktop notification, both on
+  by default and neither leaving the machine, and Telegram or WhatsApp, both off
+  unless asked for. A channel that refuses names itself and the others still go.
+- Fill values into an alert's message from the bar that fired it: `{{ticker}}`,
+  `{{price}}`, `{{close}}`, `{{interval}}` and seven more. A placeholder spelled
+  wrong is left as typed rather than blanked.
+- Keep the alert log after the tab is closed. Each row names the channels that
+  accepted the message; firings are kept for 90 days and Clear empties the log.
+  Alerts are still evaluated by the chart that is open.
+- Make an alert by right-clicking the chart at the price to watch: it is created
+  there and then, once-only, on the instrument's tick. The toolbar's Alerts
+  button opens the form for one that needs a condition, a trigger or an expiry.
+- Chart arithmetic from the symbol search: `NIFTY/RELIANCE`,
+  `2*CE25000 - CE25200` or a straddle as one live series. A computed chart is
+  never tradeable.
+- Saved chart workspaces, study templates, comparison symbols on price or
+  percentage scales, replay across one chart or all of them, CSV export of the
+  displayed bars and studies, and open interest studies (#2077).
+- Delete or Backspace removes the drawing or alert under the pointer, taking an
+  alert last because its line spans the pane.
+- `average_price_basis` on a Kotak carried-forward position whose average is
+  the overnight valuation rather than an entry price (#2061).
+- A broker QA audit suite of 364 checks, run in sandbox and live modes (#2074,
+  #2089).
+- An `openscript` Claude Code skill that installs a script only after the
+  pinned compiler accepts it, with three CI gates keeping it in step.
+- `upgrade/migrate_alert_log.py`, idempotent and supporting `--status`.
+
+### Changed
+
+- Zerodha MCX quantity is counted in units, like every other broker, and the
+  adapter converts to Kite's contracts at every boundary. A quantity that is not
+  a whole number of contracts is refused rather than rounded (#1998).
+- A new alert fires when the price is reached rather than at bar close. Bar
+  close is still a field on the form, and an existing alert keeps its setting.
+- A fired or expired alert's line is no longer drawn. Its row, state and record
+  stay, so a once-only alert cannot fire again after a reload.
+- An alert set on one timeframe is visible on the others for the same
+  instrument, labelled with its interval and evaluated only there.
+- The alert list moved from its modal to the right rail, with a Log tab.
+- Dragging the chart pans through price as well as time; the choice is under
+  Mouse drag in the Axes tab.
+- Alert channels send at the same time rather than one after another.
+- `/api/v1/whatsapp/notify` answers `"status": "error"` when a send reached
+  nobody. The HTTP code is still 200.
+- Historify and Strategy Builder charts are drawn with the OpenAlgo chart
+  engine, with indicators, drawings and scroll-back history.
+- Kotak history requests are paced at the measured 1 per second.
+- OpenScript strategies run on engine 0.5.0, matching the browser compiler.
+- Trader-facing wording follows the platform's vocabulary: the One-Click toggle
+  says ON, an alert is Active, the trailing-stop readout on `/strategy` says
+  trailing or pending. The vocabulary rules are written down in `CLAUDE.md`.
+
+### Fixed
+
+- An unconfigured freeze quantity returned a limit of 1, so the scalping
+  terminal refused every order on MCX, BFO and CDS on every broker (#1998).
+- The strategy wizard's underlying picker listed company names on cash and
+  index exchanges, which resolved to nothing at run start (#1998).
+- Zerodha close-all reported success when an exit was refused; it now names the
+  symbols still held (#1998).
+- Zerodha quotes left out best bid and ask size, so the option chain showed 0
+  on every leg (#2045).
+- Kotak valued a carried-forward position at the overnight settlement price
+  rather than its cost where Kotak sends one (#2061).
+- Kotak intraday charts failed with "History contains an invalid candle", and a
+  lookback at the five-year horizon failed the whole pull (#2062, #2094).
+- Flattrade, Shoonya, Zebu, Tradesmart and Definedge feeds could stay silently
+  dead for a session while still answering heartbeats. Market data now has its
+  own liveness clock (#2075, #2089, #2094).
+- Delta Exchange read history dates as UTC and padded the future with flat
+  synthetic bars (#2074).
+- A deployment made where another was removed inherited its orders, fills and
+  position (#2106).
+- Every deployment showed the account's P&L as its own, and switching between
+  live and analyzer mode silently stopped every idle strategy (#2103).
+- A saved script did not appear in the indicator list until the page was
+  reloaded.
+- `BAJAJ-AUTO` and other hyphenated symbols could not be searched, picked or
+  charted (#2091).
+- A candle vanished for a few seconds after it closed.
+- A dragged alert was stored at the pointer's raw price and kept a name quoting
+  where it used to be.
+- The paired WhatsApp owner was told their own username was not linked, and a
+  send that reached nobody reported success.
+- A chart alert refused by a channel showed a hardcoded guess instead of the
+  server's reason.
+- A position already squared off showed a Close button (#2064).
+- A spoken approval window stayed open after its run was decided, cancelled or
+  abandoned.
+- `update.bat` misparsed on unescaped parentheses (#2080), and on Windows 11
+  without WMIC reported a backup it had not made; `docker-run.bat` sized the
+  container at its lowest tier.
+- Historify charts crashed on monthly, quarterly and yearly intervals and opened
+  empty on a store whose newest candle was days old.
+
+### Dependencies
+
+- `openalgo-charts` 2.2.0 to 2.5.1.
+- `openalgo-script` 0.5.0 (npm, the OpenScript compiler), new.
+- `openscript` 0.5.0 (PyPI, the OpenScript engine), new. Not yet in
+  `requirements-nginx.txt`: on an Ubuntu server install it by hand after
+  `update.sh`, as the release notes describe.
+- The pinned `openalgo` SDK is unchanged at 2.0.5.
+
+### Contributors
+
+- **@marketcalls (Rajandran R)** - OpenScript on `/trading` end to end: the
+  Scripts panel, the backtest panel, the server-side runner, deployments and
+  deployment identity, engine 0.5.0 and the `openscript` skill; chart alerts:
+  the stored log and its migration, per-alert channels, right-click creation,
+  firing at the price and the fired-line option; openalgo-charts 2.2.1 through
+  2.5.1; chart arithmetic, the chart workspace (#2077) and hyphenated symbols;
+  Historify, Strategy Builder and agent charts on the OpenAlgo engine; Zerodha
+  bid and ask size (#2045); Kotak carried-forward valuation (#2061); the
+  WhatsApp notify fixes; the spoken approval window; the installer fixes; the
+  wording sweep.
+- **@Kalaiviswa** - Zerodha MCX quantity in units, with the freeze quantity and
+  underlying picker fixes (#1998); Kotak history repair and pacing (#2094,
+  #2062); the heartbeat-without-ticks watchdog for Flattrade (#2089, #2075),
+  Shoonya, Zebu, Tradesmart and Definedge (#2094); Delta Exchange IST history
+  (#2074); the broker QA audit suite (#2074, #2089).
+- **@anishkun (Anish kunda)** - no Close button on a position already squared
+  off (#2064).
+- **@nimchand87** - escaped parentheses in `update.bat` (#2080).
+
+## [2.0.2.5] - 2026-09-14
+
+### Voice Agent Release
+
+29 commits since 2.0.2.4, excluding automated frontend build commits. Full
+notes: [version-2.0.2.5-released.md](releases/version-2.0.2.5-released.md).
+
+**This release requires a database migration.** Run
+`cd upgrade && uv run migrate_all.py` after pulling.
+
+### Highlights
+
+- The agent at `/agent` gains a third surface beside chat and chart: a spoken
+  one. The speech model hears and speaks and decides nothing; every answer it
+  reads out comes from the model configured at `/agent/config`, through the same
+  toolkits, the same risk guard and the same audit rows a typed question goes
+  through. No audio passes through the server.
+- Order placement by the agent is now opt-in. It shipped on, so a fresh install
+  could reach an order tool by typing a sentence with nobody having chosen that
+  (#2036).
+- The charting terminal moves from openalgo-charts 2.1.7 to 2.2.0, exposing all
+  85 drawing tools.
+- The 5paisa XTS, Tradejini and 5paisa feeds survive a full symbol book, and
+  Kotak depth payloads stop the trading chart polling REST (#2038, #2042, #2044).
+
+### Added
+
+- Voice surface on `/agent` and `/agent/config`, configured per installation
+  with the provider credential stored in the database. `Permissions-Policy`
+  relaxes `microphone` to `self` only while voice is enabled; an operator who
+  sets `PERMISSIONS_POLICY` explicitly still owns the whole string.
+- Every finalised spoken line is recorded under a `transcript` phase and
+  rendered in the thread beside the messages a delegated turn produces. The
+  first line of a session opens the thread, so a spoken-only exchange is no
+  longer unreachable once it ends.
+- A voice session with nobody speaking for three minutes hangs up, since an open
+  microphone is billed for as long as it is open. The interval is a setting.
+- The agent's spoken name defaults to Vega, chosen to sit far from an order
+  instruction phonetically. An operator's own name is left alone.
+- `upgrade/migrate_agent_voice.py` and
+  `upgrade/migrate_agent_voice_phrase_removal.py`, both idempotent and both
+  supporting `--status`.
+
+### Changed
+
+- Upgrade `/trading` to openalgo-charts 2.2.0 and expose all 85 drawing tools,
+  including advanced channels, pitchforks, Fibonacci and Gann geometry,
+  wavefronts and manual patterns. Saved drawing IDs and version 2 documents
+  remain compatible.
+- Drawing menu labels and glyphs follow the installed package through generated
+  metadata, keeping the drawing renderer lazy. Registry checks catch omitted
+  tools and stale metadata during future upgrades.
+- Notes, balloons, comments, signposts, price notes and tables use the existing
+  content editor. Tables explain column separators and multiline row entry.
+  Font colours reach the rendered letters; content edits preserve table grids
+  and theme defaults. Editors show only controls supported by each tool.
+- The TPO chart display defaults to letters rather than letters and blocks. A
+  stored choice is kept.
+- The Objects button on the `/trading` right rail is a glyph in the same 32px
+  box as every other panel, instead of its label spelled down the rail.
+- The spoken approval phrase is removed. An order is approved by answering a
+  full read-back, decided server-side, rather than by a configured secret word
+  that had to be remembered, was read aloud by the speech model, and was written
+  to the audit trail in plaintext.
+- Every message the voice surface can put in front of someone names the cause
+  and the next action in plain words, on the browser half too. No status codes,
+  no protocol terms. The rule is recorded in `CLAUDE.md` under Conventions.
+- Refresh the custom chart indicator skill and generated API index for 2.2.0.
+
+### Fixed
+
+- Restore **Time Price Opportunity** and **Session Volume Profile** in the
+  `/trading` chart-type menu. Both can be selected again, with their existing
+  settings, saved layouts, live updates and intraday interval handling.
+- A spoken order request resolved the contract and then announced the order
+  without calling the tool, so no pause, no approval prompt and no order, while
+  the trader had just been told one was on its way.
+- The voice surface could not draw. A spoken turn renders on screen exactly as a
+  typed one does, so withholding `render_ui` removed the half of the answer the
+  surface was designed around. `render_ui` also draws figures the operator
+  supplied in their own message, titled so they cannot be mistaken for an
+  account.
+- The thread sidebar only ever listed chat threads, making every past voice
+  conversation unreachable, and a spoken thread rendered typed turns above
+  earlier speech.
+- 5paisa XTS sent one blocking HTTP POST per symbol, so a 1000-symbol startup
+  was 1000 sequential round-trips and every reconnect replayed the book the same
+  way. Subscriptions are batched into one request per mode; every LTP and depth
+  unsubscribe had been targeting the quote feed, and the tick filter compared an
+  int against a string so it dropped every depth tick (#2042).
+- 5paisa XTS `unsubscribe()` called `disconnect()` on every invocation, so
+  dropping one symbol killed the feed for every other subscribed symbol, with
+  nothing able to bring it back (#2042).
+- Kotak dropped `ltp` from quote and depth payloads when the price was zero, and
+  suppressed the mode 2 publish entirely. The trading chart subscribes depth
+  alone for tradeable symbols, so a payload without the key read as "keep
+  polling" and nothing could ever clear the REST fallback (#2038).
+- Tradejini re-sent the complete symbol list once per symbol change, since a
+  subscribe replaces the server-side list rather than appending to it. Feed
+  syncs are coalesced into one request per feed (part of #1350, #2044).
+- The 5paisa `last_snapshot` cache was never pruned, so it grew for the life of
+  the Gunicorn worker and resurfaced stale prices on re-subscribe and across the
+  3 AM token rollover (#2044).
+- Ctrl+C on the development server printed a scheduler traceback every five
+  seconds and needed several presses. Six APScheduler instances were never
+  stopped, the websocket proxy thread was non-daemon with its cleanup registered
+  through `atexit`, and the health collector slept its whole sampling interval
+  in one call.
+- The LiteLLM pydantic serializer warning no longer prints on every `chatgpt/`
+  plan turn.
+- Replace the retired YouTube subscriber badge in the README, and sync SDK pin
+  references to 2.0.5 across the API and MCP architecture documentation (#2050).
+
+### Contributors
+
+- **@marketcalls (Rajandran R)** - the voice surface and everything that
+  followed it, including order placement made opt-in (#2036), the removal of the
+  spoken approval phrase and its audit-trail leak, spoken orders that place
+  rather than being announced, drawing from the voice surface, transcripts
+  captured and threaded, the idle hangup, the plain-language voice errors and
+  the two migrations; openalgo-charts 2.1.8, 2.1.9 and 2.2.0 with the generated
+  drawing metadata; TPO and session volume profile restored, the TPO letters
+  default and the Objects rail icon; the Ctrl+C shutdown fix; the LiteLLM
+  warning filter.
+- **@Kalaiviswa** - 5paisa XTS subscription batching and the unsubscribe
+  teardown, Kotak `ltp` in quote and depth payloads (#2038), Tradejini feed sync
+  coalescing (part of #1350) and the bounded 5paisa `last_snapshot` cache
+  (#2042, #2044).
+- **@Ayush7614** - SDK pin references synced to 2.0.5 in the documentation
+  (#2050).
+
+## [2.0.2.4] - 2026-09-11
+
+### Charting Profiles and Broker Correctness Release
+
+37 commits since 2.0.2.3, excluding automated frontend build commits. Full
+notes: [version-2.0.2.4-released.md](releases/version-2.0.2.4-released.md).
+
+### Highlights
+
+- The charting terminal moves from openalgo-charts 2.0.2 to 2.1.7 across four
+  engine upgrades, adding TPO and session volume profiles, a per-pane Objects
+  panel and the engine's data loading controller.
+- The Upstox V3 migration is complete, with CAS data, shared rate limiting and
+  WebSocket leak fixes (#2028).
+- Kotak market data now streams over SFeed with per-data-centre routing (#2016).
+- GTT history appears in the order book, and sandbox GTT no longer reports 501.
+
+### Changed
+
+- `/trading` drawings extend into empty chart space: a trend line, rectangle or
+  freehand stroke that reaches past the latest candle or before the first loaded
+  bar keeps its preview and commits where it was drawn, instead of disappearing
+  mid-gesture. Magnet snapping still requires an actual candle, and saved
+  drawings load unchanged.
+- Mouse and pen plot drags pan time and price by default. Horizontal-only
+  panning remains optional and preserves price autoscale; existing saved
+  preferences stay intact. Dragging the time axis left expands candle spacing
+  and dragging right compresses it. The bottom controls include Reset view, and
+  Axes settings retain the default visible-bar preference.
+- The profile entries were removed from the chart type menu, where they did not
+  belong, now that profiles are their own studies.
+
+### Fixed
+
+- Upstox reported tick size in paise rather than rupees, so every tick-derived
+  value was off by a factor of a hundred (#2026).
+- The Upstox synthetic daily candle was stamped in host local time rather than
+  IST, placing it on the wrong day for anyone not running in IST (#2030).
+- Upstox multiquotes never populated `prev_close`, breaking percentage-change
+  reporting wherever it was displayed (#1725).
+- Kotak holdings did not report `average_price` (#2001), and tradebook fills
+  were keyed on `order_timestamp` instead of `fill_timestamp`, losing per-fill
+  `trade_id` (#2007).
+- Samco kept reconnecting after a rejected session token (#2035), and a
+  Flattrade WebSocket close stalled the reconnect (#1965).
+- Groww tradebook prices are reported in the rupees Groww actually sends (#1995).
+- Holiday checks now apply the requested date range (#1938).
+- The central CORS policy is applied to blueprint decorators, which were
+  bypassing it (#1927).
+- Ctrl+C on the development server stops the health collector and releases its
+  sessions before exit, so a stopped instance no longer keeps writing to
+  `health.db` (#2031).
+- `/trading` keeps price and volume isolated during replay when a periodic
+  history refresh or an older history page completes. Leaving replay restores
+  the updated live session. A refresh from an earlier symbol, interval or load
+  is discarded, and a destroyed terminal cannot restart its refresh timer.
+- Symbol loads that finish after switching instruments or closing a pane no
+  longer overwrite the active history or rebuild a destroyed chart.
+- Older history pages discard obsolete symbol, interval and chart responses
+  without exhausting the new session or releasing another page's loading state.
+- Closing a pane during interval lookup no longer starts its WebSocket and
+  polling timer after teardown.
+- Custom indicators wait for concurrent registration to finish before they are
+  added or restored, preventing missing indicators during pane startup.
+- Negative Net GEX values are abbreviated with K/L/Cr suffixes (#1911); SIP
+  inputs are validated before prices load (#1884); backtester controls are
+  labelled for assistive technology (#1877); the Docker installer no longer
+  starts a container from a failed build (#2005).
+
+### Security
+
+- Cleared every open Dependabot advisory on the lockfiles. `npm audit` and the
+  Python resolve both report no known vulnerabilities.
+- GitPython raised to 3.1.62 (advisories through 3.1.58 cover config-injection
+  RCE, arbitrary file read and git-directory creation). It arrives transitively
+  through streamlit in the opt-in `analysis` group, so it never reaches a
+  production install; the floor in `pyproject.toml` keeps the lockfile clear.
+- maplibre-gl forced to 6.9.0 for the `DOM.sanitize()` XSS bypass. It is pulled
+  in only to satisfy the `plotly.js` peer dependency of `react-plotly.js`; the
+  app renders through `plotly.js-dist-min`, so the vulnerable code was never in
+  the shipped bundle and is still absent from it.
+- svgo raised to 4.1.0 (`removeScripts` sanitizer bypasses), vitest and
+  `@vitest/mocker` to 4.1.11 (path traversal via the mocker redirect), and
+  colord to 2.10.0 (slow rejection of malformed colour strings). All four are
+  build and test tooling, not runtime code.
+
+### Dependencies
+
+- `openalgo-charts`: 2.0.2 to 2.1.7
+- The pinned `openalgo` SDK: 2.0.3 to 2.0.5, with `requirements-nginx.txt`
+  realigned after it was left a version behind
+- `docker/login-action`: 3 to 4.5.2 (#1719)
+
+### Contributors
+
+- **@marketcalls (Rajandran R)** - release management; the charting terminal
+  through four engine upgrades, TPO and session volume profiles, the pane
+  Objects panel, the data loading controller and replay isolation; GTT history
+  in the order book; ordered shutdown on Ctrl+C (#2031); clearing every open
+  Dependabot advisory; the `chart-indicator` skill regeneration and its CI gate.
+- **@Kalaiviswa** - the Upstox V3 migration and the Flattrade reconnect stall
+  (#2028, #1965); Kotak SFeed market data (#2016); the Upstox daily candle
+  stamped in IST (#2030); the Samco reconnect loop (#2035).
+- **@arsalanansari17** - tradebook fills keyed on `fill_timestamp` with per-fill
+  `trade_id` preserved (#2007); Kotak average price on holdings (#2001).
+- **@anishkun (Anish kunda)** - Upstox tick size normalized from paise to rupees
+  (#2026), and the root-cause analysis on #2029.
+- **@linuxsmiths** - Upstox multiquotes never populating `prev_close` (#1725).
+- **@nightcityblade** - holiday checks applying the requested date range (#1938).
+- **@WilliamK112 (Ching Wei Kang)** - central CORS policy applied to blueprint
+  decorators (#1927).
+- **@vibecoding-skills (Harsh Dattani)** - Groww tradebook prices in rupees
+  (#1995).
+- **@srajbr (Samiran Raj Boro)** - negative Net GEX abbreviations (#1911).
+- **@siddharthg2309 (Siddharth Gouthaman)** - SIP input validation (#1884).
+- **@hafzism (Hafeez)** - backtester control labelling (#1877).
+- **@aravindgandavadi (Aravind Gandavadi)** - the Docker installer no longer
+  starting a container from a failed build (#2005).
+- **@Mr-Neutr0n (hari)** - frontend test coverage for the Footer (#1964).
+- **@Pragitics (Pragit R V)** - the strategy-builder Greeks tab awaited rather
+  than queried synchronously (#1903).
+- **@santhiprakash (Santhi Prakash)** - README quick-contribution example
+  aligned with Conventional Commits (#1935).
+
+## [2.0.2.3] - 2026-09-06
+
+### Strategy Module, Agent and Charting Release
+
+217 commits since 2.0.2.2. Full notes: [version-2.0.2.3-released.md](releases/version-2.0.2.3-released.md).
+
+---
+
+### Highlights
+
+- **Strategy Module and RMS at `/strategy`** - multi-leg options strategies with stop loss, target and trailing stop per leg and in aggregate, driven by the live tick feed. Two kinds share one engine: `batch` enters and exits every leg together, `signal` moves one leg per alert, so a TradingView alert can trade a single leg. Kill switch flattens, crash recovery and checkpointing survive a restart mid-run, and the books are served from the broker rather than from stored rows
+- **A broker-agnostic risk core in `services/risk/`** - decides stops, targets, trailing and aggregate limits, and performs no I/O of any kind, so it is exercised by golden vectors rather than a running platform. The four defects in the evaluator it replaced are each pinned by a test marked `PORTED DEFECT`
+- **Order-path safety** - a claim is written under the same lock that checks it and before dispatch, a fill is matched to its order rather than to its leg, and a caller that has already resolved the pipe says so, so an analyzer toggle mid-run cannot send live exits to the sandbox. A stop whose exits were refused leaves the run open and managed
+- **The OpenAlgo Agent at `/agent`** - an LLM assistant wired to OpenAlgo's service layer, reading order book, positions, holdings, funds, quotes, history, indicators, Greeks and payoff diagrams, and placing orders only when the operator turns trading on. Runs on any LiteLLM provider, or on a ChatGPT Plus or Pro subscription by OAuth device flow (#1997)
+- **Charting terminal on openalgo-charts 2.0.2** - a bottom dock for orders, positions, trades and GTT across every symbol; one-click trading as an explicit armed mode, off by default; watchlist and option chain side panels; and a chart-side agent panel
+- **Kotak Neo historical data** - the plugin previously served none. Now 1m to 30m, 1h, D and W across NSE, BSE, NFO, BFO, NSE_INDEX and BSE_INDEX, as a direct REST integration. MCX and CDS are refused by the broker and error clearly rather than returning an empty series (#2008, #2010)
+- **Broker fixes** - Fyers HSM authentication timeout (#1950), Shoonya socket and thread leak (#1988), mstock subscribe recovery (#1983, #1974), Upstox order-type price fields (#1966), Flattrade order socket evicting the feed (#1961)
+
+---
+
+### Charting Terminal
+
+- **One-click trading is now an explicit armed mode, and it is off by default.**
+  A click on the chart used to send a live market order with no confirmation and
+  no way to switch that off. Disarmed, the same click opens an order ticket
+  prefilled with what the chart would have sent. Arming gates new risk only:
+  closing a position, cancelling an order and dragging one to a new price work
+  either way.
+- **A bottom dock shows orders, positions, trades and GTT across every symbol.**
+  Working orders and the open position previously existed only as lines on the
+  charted symbol. Rows update live from the account order stream and reconcile
+  against the broker book. Cancel, modify and per-position close act on one row;
+  cancel all and close all sit behind a confirmation. Every write refuses while a
+  pane is replaying.
+- **A drawing tool can stay armed.** A padlock beside the magnet keeps the tool
+  after a drawing instead of returning to the cursor.
+- **The Delete key removes the selected drawing**, and brings duplicate and
+  arrow-key nudge with it. The host never asked the drawing tier what a key
+  meant, so only the rail button worked.
+- **Alt+V and Alt+H arm the vertical and horizontal line tools only.** Both were
+  bound twice, so one press moved a grid line and armed a tool. The grid stays on
+  the toolbar button and the right-click menu.
+- **A double-click on the chart no longer resets the view.** Reset fits every
+  loaded bar, which lands on the oldest one and woke the history loader, so the
+  gesture quietly fetched another page. It now maximizes the pane under the
+  pointer, and a second press puts the stack back. Reset stays on the toolbar
+  button, the right-click menu and Home. Double-clicking a text drawing still
+  opens its editor.
+- **Upgraded to openalgo-charts 2.0.2** from 1.9.2. Drawings saved by the old
+  version are upgraded on load, with their text, styling and Fibonacci ratios
+  intact.
+- **CRYPTO is treated as a derivative segment**, so a Delta Exchange contract is
+  offered NRML rather than CNC and takes quantity in lots.
+- **The user guide gains a chapter for the terminal**, covering one-click, the
+  dock, drawing tools and every keyboard shortcut:
+  [32 - Charting Terminal](userguide/32-charting-terminal/README.md).
+
+### WebSocket Proxy
+
+- **A depth subscription is read under either key.** The proxy read the requested
+  book depth from `depth` only, while the chart library sent `depth_level`, so a
+  client asking for 20, 30 or 50 levels was served 5 with no error.
+
+### Brokers
+
+- **Kotak Neo serves historical data.** `get_history` was a placeholder returning
+  an empty frame and the interval lists were empty. Now 1m, 3m, 5m, 10m, 15m,
+  30m, 1h, D and W across NSE, BSE, NFO, BFO, NSE_INDEX and BSE_INDEX, as a
+  direct REST integration on the shared pooled client rather than an SDK wrapper.
+  Paced at four requests per second against a measured ceiling of five, with an
+  empty range recognised as a 400 fault rather than treated as a failure
+  (#2008, #2010).
+- **MCX and CDS have no Kotak historical data.** The broker refuses both segments
+  outright, so the request errors clearly instead of returning an empty series
+  that would read as a market holiday. Quotes, depth, orders and streaming are
+  unaffected.
+- **Kotak account data** - positions backfill LTP via batched multiquotes
+  (#1973), realized P&L is reported for fully-closed positions (#1971),
+  `availablecash` reports cash only (#1955), and the scripmaster fallback check
+  uses a ranged GET instead of HEAD (#1730).
+- **Fyers** HSM WebSocket authentication timeout resolved (#1950).
+- **Shoonya** abandoned WebSocket clients no longer leak sockets and threads
+  (#1988), and `get_history` raises on session errors instead of returning an
+  empty success (#1952).
+- **mstock** recovers dropped subscribes and stands down on dead tokens (#1983),
+  with corrected order handling and the one-off quote socket closed on every exit
+  path (#1974).
+- **Upstox** sends price and trigger price only where the order type allows
+  (#1966).
+- **Flattrade** order socket no longer evicts the market-data feed (#1961).
+
+### Dependencies
+
+- **New**: `litellm==1.99.0`, `agno==3.0.5`, `ddgs>=9.16.0`, all for the Agent
+- `openalgo-charts`: **1.8.2** to **2.0.2**
+- Docker base images moved from EOL bullseye to trixie (#2004)
+- npm and pip advisories flagged by Dependabot patched (#1968)
+- The pinned `openalgo` SDK stays at **2.0.3**
+
+### Contributors
+
+- **@marketcalls (Rajandran R)** - release management; the Strategy Module and RMS including the risk core, signal mode, webhook, scheduler, crash recovery and order-path safety (#1976); the OpenAlgo Agent with ChatGPT subscription support (#1997); the charting terminal upgrade to openalgo-charts 2.0.2 with the bottom dock, armed one-click trading and side panels; Kotak Neo historical data (#2008, #2010); retirement of the legacy `/strategy` module
+- **@Kalaiviswa** - Fyers HSM authentication timeout (#1950); Shoonya socket and thread leak (#1988) and `get_history` session errors (#1952); mstock subscribe recovery (#1983) and quote socket cleanup (#1974); Upstox order-type price fields (#1966); Flattrade order socket and Kotak multiquote batching (#1961); Flow strike offsets and QA fixture cleanup (#1953); underlying picker on cash exchanges (#1989); Kotak follow-ups (#1985); Dependabot advisory patches (#1968)
+- **@arsalanansari17** - Kotak LTP backfill via batched multiquotes (#1973), realized P&L for closed positions (#1971), `availablecash` as cash only (#1955), ranged GET for the scripmaster check (#1730)
+- **@aravindgandavadi (Aravind Gandavadi)** - Docker base images from EOL bullseye to trixie (#2004)
+
+## [2.0.2.2] - 2026-08-29
+
+### Stability and Security Release
+
+143 commits since 2.0.2.1. Full notes: [version-2.0.2.2-released.md](releases/version-2.0.2.2-released.md).
+
+---
+
+### Highlights
+
+- **The eventlet boundary closed** - the "first order works, next one hangs the app" reports (#1402, #1473, #1569) were four defects: a real thread contending on a green lock, a green logging handler lock, `PRAGMA busy_timeout` waiting inside C while holding the hub, and `run_coroutine_threadsafe` never waking its caller
+- **Broker credentials swept out of the logs** - 73 bare `logging.getLogger()` call sites bypassing redaction across 30 plugins, credentials interpolated into messages in 12 plugins, 35 sites leaking a secret inside a URL, payload, headers dict or exception message, and a defect in the `Bearer` pattern itself
+- **Dhan symbol mapping routed orders to the wrong instrument** - 8,642 security ids resolved to two contracts each, and equity symbols ignored `SEM_SERIES` so an order could reach a warrant (#1929, #1930)
+- **User chart indicators, loaded at runtime** - drop a `.js` file in `strategies/indicators/` and it appears in the `/trading` picker. No build step, no Node.js, no restart (#1923)
+- **Motilal Oswal repaired and modernised** - every endpoint on its documented version, smart orders that can see a position, and four WebSocket leaks closed (#1912)
+- **GTT extended to Angel One, Fyers and Upstox** (#1922)
+- **Flow nodes stop acting on data they do not have** - conditions answered on failed broker reads, an errored condition settled a gate into a real order, and `httpRequest` had two injection paths
+- **A fresh install clones 20 MB instead of 276 MB** - 165 MB of committed compression artifacts removed and all clone paths made partial (#1896, #1897, #1898)
+
+---
+
+### New Features
+
+- User chart indicators in `strategies/indicators/*.js`, served by `blueprints/custom_indicators.py` and loaded after the built-in tier, with in-browser validation (#1923)
+- Charting terminal: market replay, a settings dialog rendered from the engine schema, chart sync groups, a warm-load history cache, drawing undo and redo, and an indicator browser with categories, favourites and recents
+- GTT order support for Angel One, Fyers and Upstox, each registering itself by shipping `api/gtt_api.py` plus `mapping/gtt_data.py` (#1922)
+- Every Flow order field accepts a `{{reference}}`, not just `symbol`
+- Flow schedule trigger exposes its market-hours window and calendar exchange; interval schedules anchor to the clock with `FLOW_INTERVAL_ALIGN_OFFSET`
+- Flow supports MCX commodity options and leg-by-leg multi-leg baskets (#1904)
+- Flow defaults to NRML on NFO, BFO, CDS, BCD, MCX, NCDEX and NCO rather than storing MIS on every node (#1909)
+- TradeSmart tags placed orders as `openalgo` and gives quotes their own 100/sec budget (#1928)
+- Motilal Oswal order-update WebSocket adapter, bringing `_BROKER_FACTORIES` to 17 (#1912)
+- `chart-indicator`, `flow-builder` and `verify` skills
+
+### Stability Fixes
+
+- Four eventlet boundary crossings fixed via `utils/real_threading`, `Handler.createLock` patching, a green-thread callback drain and a Python-side SQLite lock retry (#1402, #1473, #1569)
+- Subscribe acks resolve immediately instead of waiting out a 12-second timeout; proxy error replies now echo `request_id`
+- Motilal Oswal: market-data socket pooled per session, cold-start registration race, duplicate poll threads and unbounded tick caches (#1912)
+- Dhan `unsubscribe()` reaches the broker instead of only clearing local tracking; `dhan_sandbox` stops sending the invalid `RequestCode: 0` (#1924)
+- A silent feed logs at debug rather than warning every two minutes outside market hours
+- Test suite database isolation no longer depends on module import order
+
+### Security Fixes
+
+- Broker loggers routed through `get_logger` so `SensitiveDataFilter` applies: 73 call sites in 60 files across 30 plugins
+- Credential values removed from log messages in 12 plugins, and from URLs, payloads, headers dicts and exception messages at 35 sites in 15 plugins (#1854, #1855)
+- `SensitiveDataFilter` Bearer pattern extended to composite credentials, `cookie` added to the key alternation, and `utils/logging.py` given its first tests
+- `CORS_ENABLED=FALSE` disables CORS instead of falling through to the flask-cors `origins="*"` default; the enabled-but-unconfigured case fails closed (#1848)
+- Client error reports no longer persist a reset-password token or broker OAuth code into `log/errors.jsonl`, sanitized on both boundaries (#1851)
+- The frontend fails a mutating request rather than sending it with no CSRF token
+- Password login clears the session before writing any authenticated value
+
+### Platform Fixes
+
+- Option resolver validates the strike interval and option type, so a `strike_int` of 0 or an option type of "CALL" is refused rather than returning the put strike (#1829)
+- Sandbox position book, MIS square-off and T+1 settlement boundaries resolved in the database clock rather than naive local time (#1789, #1801)
+- Sandbox serializes concurrent same-symbol position updates (#1808)
+- An out-of-range `SESSION_EXPIRY_TIME` falls back rather than silently disabling the MIS square-off
+- `get_history()` rejects an unsupported source at the entry point (#1826); market calendar helpers return 400 for a non-string date (#1824)
+- Multi-option Greeks batch state keyed by leg index (#1819)
+- Frontend rate limiter expires calls at the window boundary (#1830)
+- Navigation links declare `aria-current="page"` (#1833)
+- Frontend compression artifacts generated at startup rather than committed, and all install paths use `--filter=blob:none` (#1896, #1897, #1898)
+- Ten routine startup log lines moved from INFO to debug
+- CI runs `backend-test` on Python 3.12, 3.13 and 3.14 and the frontend jobs on Node 20, 22 and 24 (#1894)
+
+### Flow Fixes
+
+- `priceCondition`, `positionCheck` and `fundCheck` check the broker response status, so a 401 no longer reads as LTP 0.0 with `status: success`
+- An errored condition leaves its gate pending instead of settling it to `False` and driving a real order
+- A condition reachable by two paths runs once; gates honour `inputCount`
+- `timeWindow` crosses midnight; `waitUntil` over 30 minutes points at a schedule trigger
+- Websocket subscriptions are tracked per workflow and released on deactivate or delete; a specific-mode `unsubscribe` no longer falls through to `unsubscribe_all`
+- `httpRequest` resolves its URL once and after parsing, closing two injection paths
+- Broker rejections surface their real reason instead of "node failed"
+- Import format docs corrected on gate wiring, `marketHoursOnly`, `days`, strike offset ranges and `optionsMultiOrder.strategy`
+
+### Broker Fixes
+
+- Dhan: master contract gated on `SEM_SEGMENT`, NSE segment M mapped to NCO, symbols built from `SEM_SERIES` and `SEM_STRIKE_PRICE`, `securityId`-first position matching, and the inverted INTRADAY reverse mapping. **Breaking: 7,190 NSE equity symbols gain a series suffix** (#1929, #1930, #1932)
+- Shoonya: `GetQuotes` refuses a quote echoing a different instrument, measured at 9% of replies on the live API (#1904)
+- Angel and Zerodha: holdings return LTP and average price, and one null row no longer fails the whole call (#1917, #1919)
+- Flattrade: pledged holdings reported as collateral from the `collateral` field rather than `brkcollamt` (#1936)
+- Motilal Oswal: endpoints on their documented versions, correct API key and secret convention, client code persisted from the TOTP page, smart orders matching on `symboltoken` (#1912)
+
+### Documentation
+
+- Broker plugin counts synchronised to 36 across 17 files, the FAQ, the devsprint guide and the design docs (#1844, #1906, #1910)
+- Documentation-only contribution workflow (#1846), completed CONTRIBUTING table of contents (#1883), contributor test commands aligned with CI (#1841), corrected frontend build and Node guidance (#1842), obsolete `/react` routes replaced (#1840)
+- The eventlet boundary rules recorded in CLAUDE.md, both directions, with the threads that are genuinely real named
+- Sandbox margin PRD states that short options are not SPAN margined (#1795)
+
+### Dependencies
+
+- `openalgo-charts`: **1.6.0** to **1.8.2**, pinned exactly rather than with a caret
+- `zmq==0.0.0` removed from all three dependency lists: a placeholder package shipping no code, with `pyzmq` already pinned (#1895)
+- No other Python dependencies changed; the pinned `openalgo` SDK stays at 2.0.3
+
+### Contributors
+
+- **@marketcalls (Rajandran)** - release management; eventlet boundary sweep and regression suites (#1402, #1473, #1569); broker credential redaction across 30 plugins; Dhan master contract, symbol construction, NCO and unsubscribe (#1929, #1930, #1932, #1934); runtime-loaded chart indicators (#1923); charting terminal 1.6.0 to 1.8.2 with replay, settings, sync, history cache and the indicator browser; Flow node-contract audit, payload-driven order fields and clock-anchored schedules; sandbox clock boundaries; Flattrade collateral (#1936); repository size work (#1896, #1897, #1898); Motilal Oswal WebSocket pooling; CI version matrix (#1894); test isolation; three new skills
+- **@Kalaiviswa** - Motilal Oswal plugin repair (#1912); GTT for Angel One, Fyers and Upstox (#1922); Angel and Zerodha holdings (#1917, #1919); Dhan PRs (#1932, #1934); TradeSmart tagging and quote budget (#1928); Flow MCX options, multi-leg baskets and NRML defaults (#1904, #1909); Shoonya wrong-instrument quote guard
+- **@santhiprakash (Santhi Prakash)** - sandbox position-book session boundary (#1789), MIS square-off boundary (#1801), concurrent position updates (#1808), Historify index cleanup (#1803)
+- **@siddharthg2309 (Siddharth Gouthaman)** - history source allowlist (#1875), client error URL sanitization (#1886), `aria-current` navigation (#1880), option chain view mode coverage (#1876)
+- **@solstxce** - API key redaction in core service logs (#1914), credential removal from broker logs (#1916)
+- **@nightcityblade** - client errors for invalid calendar dates (#1861), CONTRIBUTING table of contents (#1883)
+- **@WilliamK112 (Ching Wei Kang)** - documentation-only contribution workflow (#1907), rate limiter window boundary (#1868)
+- **@ANONYMOUSZED-beep (Arun)** - `CORS_ENABLED=FALSE` honoured (#1860)
+- **@Narasimha722 (NarasimhaReddy)** - option resolver strike interval and option type validation (#1829)
+- **@Pragitics (Pragit R V)** - multi-option Greeks batch state by leg index (#1885)
+- **@Meraj-08 (Md Meraj Alam)** - contradictory broker plugin counts eliminated (#1906)
+- **@K-PRAGALATHAN (PRAGALATHAN K)** - history format script converted to pytest coverage (#1887)
+- **@NavadeepDj (NavadeepDJ)** - type hints for the data schema validators (#1864)
+- **@suhaslord (Suhas)** - contributor test commands aligned with CI (#1889)
+- **@thaildhe172591 (Luu Thai)** - frontend build-artifact and Node guidance (#1863)
+- **@yiheng-kkk** - obsolete frontend routes replaced (#1867)
+- **@PadmaBalajiL (Padma Balaji Leelavinodhan)** - devsprint participants (#1814)
+- **@cracker314** - devsprint participants (#1817)
+
+---
+
+## [2.0.2.1] - 2026-08-21
+
+### Flow Release
+
+25 commits since 2.0.2.0. Full notes: [version-2.0.2.1-released.md](releases/version-2.0.2.1-released.md).
+
+---
+
+### Highlights
+
+- **Flow QA audit remediation** - one production QA audit and three re-audits validated finding by finding against source, then closed across triggers, the scheduler lifecycle, execution reporting, node contracts, the editor, the import format and the generated documentation
+- **Logic gates repaired** - a `False` input never reached an AND/OR/NOT gate, so OR behaved like AND, NOT could never fire, and the result depended on traversal order
+- **The editor stopped losing work** - a failed fetch rendered a blank canvas that the next save wrote over the real graph, clicking Activate discarded unsaved edits, and a save race let Run Now execute a revision the user was no longer looking at
+- **Typed fields replace hand-written JSON** on the Indicator and Margin Calculator nodes, with Margin gaining a leg editor and lot-based quantity
+- **Order nodes fail on unresolved variables** instead of placing a successful order for the wrong size at the wrong price type
+- **Charting terminal: 20 to 91 built-in indicators** across `openalgo-charts` 1.1.0 and 1.2.0, with search in the indicator menu
+- **The endless "Loading new version" reload loop** ended, along with the unsafe `Vary`-less asset representations behind it
+- **Migrations got the app's 15-second SQLite lock timeout**, which they had never had
+
+---
+
+### New Features
+
+- Flow Indicator node renders each indicator's real parameters as typed fields, generated from the `openalgo.ta` signatures
+- Flow Margin Calculator gains a repeatable leg editor with lot-based quantity for NFO and BFO, backed by a batched `POST /flow/api/symbol-lotsizes`
+- Flow execution history is bounded by `FLOW_EXECUTION_RETENTION_COUNT` (500) and `FLOW_EXECUTION_RETENTION_DAYS` (30)
+- `reconcile_scheduler_jobs()` and `restore_price_alerts()` run at startup, so Flow triggers survive a restart and stale jobs are cleared
+- Charting terminal indicator menu has a search box, filtering on display name and id
+- `GET /python/api/exchanges` serves session windows from the market calendar DB
+- Home page "One platform, many desks" section, with counts read from the code
+- Devsprint contributor prep guide (#1804)
+
+### Flow Fixes
+
+- Price Alert node evaluates the editor's own condition vocabulary; a monitor-fired run carries the trigger price rather than re-fetching a quote
+- Condition results are delivered into logic gates instead of being filtered by the branch taken
+- Condition nodes return an error rather than a substituted `false`; `timeCondition` keeps its seconds
+- Order-defining fields are checked for unresolved `{{references}}` before the broker call
+- Modify Order reads the live order and changes only what was supplied; its editor default no longer ships exchange and action
+- Close Positions honours its symbol/exchange/product filter; HTTP Request parses headers, supports PATCH, reads a millisecond timeout capped at 60s and refuses non-http(s), loopback, private, link-local and reserved destinations
+- Fund Check and Position Check fail closed; Delay is capped at 300s
+- One-shot triggers are spent only when the workflow actually ran, and clear `is_active` when consumed
+- Duplicate-run guard is an atomic try-acquire; a node returning error stops its branch and marks the run failed
+- Activation persists before registering and rolls back on failure; the API key is no longer pickled into the jobstore
+- Output variable names on nine node types are persisted rather than shown as a fallback
+- Basket Order and Margin node subtitles count the fields the editor actually writes
+- `flow_workflows.api_key` migration ships for existing installations; `create_execution` stamps `started_at` and history orders by id
+- Both Flow monitors release their pools, threads and bus subscription at exit
+- Webhook lookups cache the workflow id rather than a detached ORM instance; secret rotation evicts the cache
+
+### Platform Fixes
+
+- Endless "Loading new version" reload loop, and `/assets/<file>` serving three representations of one URL with no `Vary` header (#1807)
+- Forced upgrade header removed from `change-domain.sh` and the Ubuntu server design doc sample (#1807)
+- Migrations use the same `PRAGMA busy_timeout=15000` as the app, via `upgrade/_pragmas.py` (#1726)
+- `/api/v1/telegram` write endpoints repaired and `/notify` gated (#1577)
+- MCP loopback health probe honours `MCP_LOOPBACK_URL` (#1441)
+- Order latency recorded for routes outside the RESTX API (#1805)
+- `/python` schedule prefill no longer cuts NFO and BFO strategies off ten minutes early
+
+### Broker Fixes
+
+- TradeSmart: WebSocket lifecycle aligned with its Noren siblings, interruptible heartbeat, close frames told from faults, rate limits corrected to 10/sec and 120/min, bulk quotes served from the WebSocket feed (#1805, #1802)
+- Delta Exchange: the pooled feed stays alive after the last unsubscribe, so an option chain keeps delivering ticks across an expiry or strike change (#1799)
+
+### Dependencies
+
+- `openalgo-charts`: **1.0.29** to **1.2.0** (20 to 91 built-in indicators, VWAP and CPR session anchoring, frontend only)
+- No Python dependencies changed
+
+---
+
+## [2.0.2.0] - 2026-08-14
+
+### Brokers and Options Release
+
+58 commits since 2.0.1.9. Full notes: [version-2.0.2.0-released.md](releases/version-2.0.2.0-released.md).
+
+---
+
+### Highlights
+
+- **HDFC Securities InvestRight** - new broker plugin covering auth, funds, master contract, orders, quotes, depth, WebSocket streaming and the option tools
+- **AliceBlue rebuild** - order-update feed repaired, market-data reconnect storm ended, session-long socket reuse, documented rate limits enforced, index symbology and daily history boundaries corrected
+- **Option Chain live Greeks** - client-side Black-76 recomputed on every tick, with a Price/Greeks view mode (shortcut G) and `with_greeks` on `POST /api/v1/optionchain`
+- **Strategy Builder repair** - valuation aligned with Black-76, exact listed-contract resolution, live-market freshness, and a run of payoff and forward-curve corrections
+- **MCP hardening** - tool annotations, a single structured error shape, a trust envelope, and toolset/read-only filtering on both transports
+- **Samco Trade API v3.2**, **Tradejini CubePlus v2**, and **Delta Exchange** market data moved to the public WebSocket endpoint
+- **Derivative underlying normalized once** on the shared master-contract path, fixing options orders, expiry lists and the underlying dropdown for every broker
+
+---
+
+### New Features
+
+- HDFC Securities InvestRight broker integration (#1784)
+- Option Chain streams live Greeks with a Price/Greeks column-preset toggle
+- `POST /api/v1/optionchain` accepts `with_greeks` and `interest_rate`, and returns `expiry_ts` and `server_ts`
+- HalfTrend added to the charting terminal as the 20th built-in indicator
+- MCP tool annotations, structured errors, trust envelope, and `OPENALGO_MCP_TOOLSETS` / `OPENALGO_MCP_READ_ONLY` filtering
+- AliceBlue EC error codes expand into readable messages
+- PnL Tracker splits PnL and drawdown into 3:1 panes
+
+### Broker Fixes
+
+- AliceBlue: order-update WebSocket token host, market-data reconnect storm, session-long socket reuse, 1800 req / 15 min rate limit, bounded symbol-lock registry, integer master-contract tokens, BSE historical data, daily history day boundary at midnight IST, index symbology and `::index` history routing
+- Samco: migrated to Trade API v3.2; a stalled streaming worker is now always replaced on reconnect (#1783)
+- Tradejini: realigned to the refreshed CubePlus v2 API docs (#1787)
+- Delta Exchange: market data moved to the public WebSocket endpoint with batched subscriptions; expiry dropdown fixed - requires a master contract re-download (#1790)
+- Definedge: no longer loses a full trading day at each history chunk boundary (#1790)
+- All brokers: the derivative underlying root is normalized once on the shared master-contract path, fixing Fyers and any broker that ships a contract description in `name`
+
+### Platform Fixes
+
+- 23 unregistered React routes were feeding `Error404Tracker` and pushing logged-out users toward an automatic IP ban; Flask rules added
+- Strategy Builder: Black-76 scenario valuation, aggregate horizons, exact listed-contract resolution, stale margin invalidation, WebSocket-bound freshness, closed-leg exclusion, and exact tick rounding (#1786)
+- Strategy Builder payoff charts: one carry curve per strategy, forward converging to spot at expiry, no breakeven at an underlying of zero, x-axis no longer collapsing, and zoom preserved
+- Flow: option lot size resolved without trusting `SymToken.name`; open strategy legs sort ahead of flat ones
+- Greeks: parsed option expiry kept naive
+- Charting terminal: screenshots include the readout and exclude the order buttons
+- Option Chain: a hidden column now hides on both sides in one toggle
+
+### Documentation
+
+- WebSocket client connection limits clarified (#1764, #1788)
+- Option Chain `with_greeks` documented, examples moved to 25AUG26
+
+### Dependencies
+
+- `openalgo-charts`: **1.0.28** to **1.0.29** (HalfTrend indicator, frontend only)
+- No Python dependencies changed
+
+---
+
+## [2.0.0.0] - 2026-01-22
+
+### Major Release: Complete Frontend Rewrite & Feature Expansion
+
+This is a major release featuring a complete rewrite of the frontend from Flask/Jinja2 templates to a modern React 19 Single Page Application (SPA). This release includes **212 commits** representing months of development work, introducing new features like Flow Visual Builder, Historify, and enhanced real-time capabilities.
+
+---
+
+## Highlights
+
+- **React 19 Frontend** - Complete migration of 77 templates to modern React with TypeScript
+- **Flow Visual Builder** - Node-based visual workflow builder for trading automation
+- **Historify** - Historical market data management with DuckDB storage
+- **Real-Time WebSocket** - Native WebSocket integration for live market data
+- **Sandbox Mode** - Enhanced sandbox testing environment with sandbox capital
+- **API Playground** - Bruno-style API testing with WebSocket support
+- **Python Strategies** - Enhanced scheduler with real-time status and resource limits
+- **Telegram Bot** - Fixed callbacks and improved status display
+- **Enhanced Security** - Multiple security improvements and vulnerability fixes
+
+---
+
+## New Features
+
+### React 19 Frontend Migration (77 Templates)
+
+**Phase 1 - Foundation**
+- Initialized React frontend with Vite, TypeScript, TanStack Query
+- Added Flask blueprint to serve React frontend
+- Pre-built frontend dist included for community use
+
+**Phase 2 - Core Authentication & Trading**
+- Login, Dashboard, Profile pages
+- Orders, Positions, Holdings pages
+- Order placement and management
+
+**Phase 3 - Search & Symbol Management**
+- FNO Discovery with performance optimization
+- Symbol search and watchlist
+- Bulk watchlist operations
+
+**Phase 4 - Charts, WebSocket & Sandbox**
+- TradingView charts integration
+- WebSocket Test Console
+- Sandbox/Analyzer mode interface
+
+**Phase 5 - Platform Integrations**
+- TradingView webhook page
+- GoCharting integration
+- Amibroker integration
+- ChartInk integration
+
+**Phase 6 - Strategy & Automation**
+- Python Strategies management
+- Strategy scheduler with SSE
+- Strategy logs viewer
+
+**Phase 7 - Monitoring & Administration**
+- Logs, Latency Monitor, Traffic Logs
+- Profile & Security settings
+- Action Center for order approval
+- Admin & Telegram modules
+
+**Frontend Tech Stack**
+- React 19 with TypeScript
+- Vite 6 build system with code splitting
+- TanStack Query v5 for server state
+- shadcn/ui + Tailwind CSS 4 + DaisyUI
+- Biome.js (replaced ESLint)
+- Vitest unit tests + Playwright E2E tests
+- Responsive mobile bottom navigation
+- Accessibility testing (jest-axe)
+
+---
+
+### Flow Visual Builder
+
+- **Node-based visual workflow builder** for trading strategies
+- **Order Nodes**: Market Order, Limit Order, Smart Order, Basket Order
+- **Options Order Node**: ATM/ITM/OTM offset resolution for F&O
+- **Modify Order Node**: Live order management within workflows
+- **Cancel Order Node**: Cancel single or all orders
+- **Close Position Node**: Square off positions
+- **WebSocket Streaming Nodes**: Real-time data within workflows
+- **Telegram Alert Node**: Send notifications from workflows
+- **Webhook Integration**: Trigger flows from external systems
+- **Multi-leg Options Strategy**: Execute complex option strategies
+- **Keyboard Shortcuts**: Efficient workflow creation
+- Service integration for order execution
+
+---
+
+### Historify - Historical Data Management
+
+- **DuckDB-powered storage** for historical market data
+- **Multi-timeframe support**: 1m, 5m, 15m, 30m, 1h, Daily
+- **Computed timeframes**: Weekly (W), Monthly (MO), Quarterly (Q), Yearly (Y)
+- **Aggregation from daily data** for higher timeframes
+- **Bulk export** with inline symbol selection
+- **Multi-timeframe export** in single operation
+- **Parquet import support** for external data sources
+- **TradingView-style charts** with IST timezone
+- **Styled crosshair tooltips** with IST timestamps
+- **Job management**: Pause, resume, cancel operations
+- **Broker badge display** and theme toggle
+- **Date selector improvements** with Calendar component
+- **Exchange market open time alignment** for candle boundaries
+
+---
+
+### Real-Time WebSocket Integration
+
+- **Native WebSocket** for Holdings and Positions pages
+- **Unified WebSocket proxy server** on port 8765
+- **ZeroMQ message bus** for high-performance data distribution (port 5555)
+- **Connection pooling**: MAX_SYMBOLS_PER_WEBSOCKET (1000) x MAX_WEBSOCKET_CONNECTIONS (3)
+- **MultiQuotes API fallback** when WebSocket unavailable
+- **Market timing awareness** for automatic data source switching
+- **Real-time P&L calculation** using live LTP data
+- **WebSocket templates** in Playground with Bruno-style collections
+- **Multi-client subscribe/unsubscribe** support
+- **Callback-based data retrieval** for Flow nodes
+- **Pong message display** for manual ping testing
+
+---
+
+### Sandbox Mode (Sandbox Testing)
+
+- **Isolated sandbox trading** with Rs. 1 Crore sandbox capital
+- **Realistic margin system** with leverage
+- **Auto square-off** at exchange timings for F&O contracts
+- **Complete isolation** from live trading
+- **Separate database** (sandbox.db) for sandbox trades
+- **Real-time P&L** using WebSocket data
+- **Session-based position filtering** for expired contracts
+- **Expired F&O contract cleanup** on app startup
+- **Sandbox logs** with date filter and Calendar icons
+- **Wide dialog display** (98vw) for better visibility
+
+---
+
+### API Playground
+
+- **Bruno-style API collection browser**
+- **WebSocket testing console** with comprehensive controls
+- **CodeMirror JSON editor** with syntax highlighting
+- **Theme support** matching application theme
+- **Manual ping/pong testing** for WebSocket connections
+- **Multiple tabs** for endpoints with same path but different names
+- **Nested braces handling** in body:json parsing
+- **Source parameter** for History API collections
+
+---
+
+### Python Strategies
+
+- **Enhanced scheduler** with mandatory scheduling
+- **Real-time status updates** via SSE (Server-Sent Events)
+- **Resource limits** to prevent runaway strategies
+- **Python Strategy Guide page** with comprehensive help
+- **FAQ for installing libraries** (TA-Lib, pandas-ta, etc.)
+- **Log management** with configurable retention
+- **Reverse chronological logs** with auto-scroll
+- **Schedule box theme** with opacity-based dark mode colors
+- **Holiday enforcement** for market-aware scheduling
+- **Environment Variables feature removed** (security)
+
+---
+
+### Telegram Bot
+
+- **Fixed /menu callbacks** for command navigation
+- **Fixed /status display** for current position status
+- **Flow Telegram alert integration** using existing send_alert_sync
+- **Admin & Telegram modules** migrated to React
+
+---
+
+### Email & SMTP
+
+- **Fixed SMTP email delivery**
+- **Updated email templates**
+- **Email icon centering** using table-based layout
+
+---
+
+### Action Center
+
+- **Order approval workflow** for managed accounts
+- **Semi-Auto mode** for manual approval
+- **Auto mode** for direct execution
+- **Complete migration** to React interface
+- **Documentation** added (Module 42)
+
+---
+
+## Improvements
+
+### User Interface
+- Profile menu with mode controls on all pages
+- Theme consistency across broker and public pages
+- Theme sensitivity for dark/light mode switching
+- Broker badge display across pages
+- Chart icons in watchlist for smart navigation
+- Responsive dialogs with optimized widths
+- Mobile bottom navigation
+- Accessible icon buttons with aria-labels
+
+### Performance
+- FNO Discovery performance optimization
+- Historify storage optimization
+- Code splitting and lazy loading
+- Bulk watchlist add optimization
+- Connection pooling for WebSocket
+
+### Order Management
+- P&L % calculation for flat positions using implied investment
+- Show dash for P&L % on closed positions
+- Preserved realized P&L for closed positions
+- Position filtering for session boundaries
+- Show closed positions that were traded today
+- Expired F&O contract cleanup on startup
+- Order field names aligned with OpenAlgo schema
+
+### Broker Integrations
+- AliceBlue holdings symbol field fix
+- OAuth broker redirect improvements (AJAX vs browser detection)
+- Broker login migrated to React JSON responses
+- Updated lot sizes and expiry dates in Bruno collections
+- Broker credentials GUI for easy configuration
+
+### Charts
+- TradingView-style x-axis labels for daily+ timeframes
+- IST timezone correction for W/MO/Q/Y timeframes
+- Dates instead of time for daily+ timeframes
+- CodeMirror JSON editor on TradingView and GoCharting pages
+
+---
+
+## Security
+
+- Fixed critical frontend vulnerabilities
+- Removed environment variables feature from Python strategies
+- Added resource limits for strategy execution
+- Enhanced CSRF protection
+- Security audit documentation added
+- Dependency updates for known vulnerabilities
+
+---
+
+## Documentation
+
+### User Guide (30 Modules)
+- What is OpenAlgo, Key Concepts, System Requirements
+- Installation Guide, First-Time Setup
+- Broker Connection, Dashboard Overview
+- Understanding Interface, API Key Management
+- Order Types, Smart Orders, Basket Orders
+- Positions & Holdings, Analyzer Mode
+- Symbol Format Guide
+- TradingView, Amibroker, ChartInk, GoCharting Integration
+- Python Strategies, Flow Visual Builder
+- Action Center, Telegram Bot
+- PnL Tracker, Latency Monitor, Traffic Logs
+- Security Settings, Two-Factor Authentication
+- Troubleshooting, FAQs
+
+### Architecture Documentation
+- Frontend and Backend Architecture
+- Login and Broker Login Flow (Module 03)
+- Cache Architecture (Module 04)
+- Security Architecture (Module 05)
+- WebSockets Architecture (Module 06)
+- Sandbox Architecture (Module 07)
+- REST API Documentation (Module 09)
+- Flow Architecture (Module 10)
+- MCP Architecture (Module 41)
+- Action Center (Module 42)
+
+### API Documentation
+- All REST endpoints documented
+- OpenAlgo symbol format reference
+- Manual testing guide
+- Bruno collections for all APIs
+
+### PRD Documents
+- Sandbox PRD
+- Python Strategies PRD
+- Historify PRD
+- Broker Factory Design
+- WebSocket Guide
+- Latency Audit
+
+### Other Documentation
+- Why Build with OpenAlgo guide
+- Ubuntu Server deployment
+- Docker deployment guide
+- Security Policy
+- Contributor guidelines for /frontend/dist
+
+---
+
+## Infrastructure
+
+### Database Architecture (5 Databases)
+- `db/openalgo.db` - Main database (users, orders, settings)
+- `db/logs.db` - Traffic and API logs
+- `db/latency.db` - Latency monitoring data
+- `db/sandbox.db` - Analyzer/sandbox mode (isolated)
+- `db/historify.duckdb` - Historical market data (DuckDB)
+
+### Server Configuration
+- React frontend served via Flask blueprint
+- Pre-built frontend dist for community use
+- System permissions monitoring for db directories
+- Ngrok ERR_NGROK_108 fix in debug mode
+- Prevented duplicate startup messages
+- Password reset fixed for React migration
+- Startup log noise reduced (DEBUG level)
+
+### Docker
+- Updated .dockerignore for React frontend
+- Added db directory to permission commands
+- Frontend documentation included
+
+---
+
+## Dependencies
+
+### Python
+- DuckDB 1.4.3
+- PyArrow 22.0.0
+- FastParquet 2025.12.0
+- simple-websocket 1.1.0
+- Python 3.12+ required
+
+### Frontend
+- React 19
+- TypeScript 5.6
+- Vite 6
+- TanStack Query v5
+- shadcn/ui components
+- Tailwind CSS 4 + DaisyUI
+- Biome.js
+- Vitest + Playwright
+- CodeMirror 6
+- Socket.IO Client
+
+---
+
+## Breaking Changes
+
+- Frontend routes served from React SPA
+- Old Jinja2 templates removed completely
+- Static folder cleaned up (React has all assets)
+- API responses updated for React JSON format
+- Broker login returns JSON instead of HTML redirects
+- Environment variables feature removed from Python strategies
+
+---
+
+## Migration Guide
+
+For users upgrading from v1.0.0.41:
+
+1. **Backup your data**
+   - Export databases before upgrading
+   - Backup .env configuration
+
+2. **Update environment**
+   - Python 3.12+ required
+   - Node.js 20+ for frontend development
+
+3. **Install dependencies**
+   ```bash
+   uv sync                    # Python dependencies
+   cd frontend && npm install # Frontend (for development only)
+   ```
+
+4. **Database migration**
+   - Existing databases are compatible
+   - New sandbox.db created automatically
+   - New historify.duckdb created automatically
+
+5. **Clear browser cache**
+   - React frontend requires fresh load
+   - Clear all cookies and cache for the domain
+
+6. **Review breaking changes**
+   - Update any custom integrations using old template routes
+   - Update broker login handling if using custom flows
+
+---
+
+## Contributors
+
+Special thanks to all contributors who made this release possible:
+- @Kalaiviswa - Flow Visual Builder, React migration
+- @akhandhediya - WebSocket Playground
+- Community contributors and testers
+
+---
+
+## Previous Releases
+
+### [1.0.0.41] and earlier
+
+See [GitHub Releases](https://github.com/marketcalls/openalgo/releases) for previous version history.
+
+---
+
+## Links
+
+- **Repository**: https://github.com/marketcalls/openalgo
+- **Documentation**: https://docs.openalgo.in
+- **Discord**: https://www.openalgo.in/discord
+- **YouTube**: https://www.youtube.com/@openalgo
