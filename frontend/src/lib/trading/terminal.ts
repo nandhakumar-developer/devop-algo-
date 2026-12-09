@@ -3790,6 +3790,11 @@ export class TradingTerminal {
     return true
   }
 
+  completedAssistantCandles(): readonly Bar[] {
+    if (this.replayActive()) return []
+    return this.rawBars.slice(-21, -1)
+  }
+
   chartContext(): ChartContext | null {
     const chart = this.chart
     if (!chart || !this.sym) return null

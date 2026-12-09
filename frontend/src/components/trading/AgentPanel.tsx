@@ -40,7 +40,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Bot, SquarePen } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
 import { agentQueryKeys, getSettings, type ReasoningEffort } from '@/api/agent'
-import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
+import { useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { Message } from '@/components/agent/Message'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -54,6 +54,7 @@ import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { cn } from '@/lib/utils'
 import { PANEL_HEADER, PanelShell } from './panelShell'
+import { LocalChartAssistant, type LocalChartAssistantProps } from './LocalChartAssistant'
 
 /**
  * The starting prompts, and deliberately four.
@@ -87,7 +88,7 @@ const CHIPS: { label: string; fill: (context: ChartContext | null) => string }[]
   },
 ]
 
-export interface AgentPanelProps {
+export interface AgentPanelProps extends LocalChartAssistantProps {
   /**
    * The chart as it currently is. Called at send time, so it must read the
    * terminal rather than close over a value.
@@ -107,7 +108,7 @@ export interface AgentPanelProps {
   onCaptureChart?: () => Promise<File | null>
 }
 
-export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: AgentPanelProps) {
+export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart, getCompletedCandles, onBacktest, apiKey }: AgentPanelProps) {
   const { configured, loading } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
 
@@ -181,7 +182,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
       </div>
 
       {!loading && !configured ? (
-        <AgentSetupGate compact />
+        <LocalChartAssistant getChartContext={getChartContext} getCompletedCandles={getCompletedCandles} onBacktest={onBacktest} apiKey={apiKey} />
       ) : (
         <>
           {/* The one scrolling region. Positioned, because the pin reads

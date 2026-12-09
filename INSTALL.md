@@ -61,8 +61,14 @@ WEBSOCKET_URL='wss://openalgo.local/ws'
 NGROK_ALLOW='FALSE'
 ```
 
-From the repository root, run `npm start`. The launcher prints
-`https://openalgo.local` after the HTTPS health check passes. Caddy uses a
+If another application uses port 443, choose an available HTTPS port, such as
+8443. Set `HOST_SERVER` to `https://openalgo.local:8443` and `WEBSOCKET_URL` to
+`wss://openalgo.local:8443/ws`. If `CORS_ALLOWED_ORIGINS` includes the local
+HTTPS origin, update that entry to match `HOST_SERVER`. Broker callbacks
+registered for the local HTTPS address also need the new port.
+
+From the repository root, run `npm start`. The launcher prints the configured
+HTTPS URL after the health check passes. Caddy uses a
 local certificate authority. If Windows blocks automatic trust installation,
 run `caddy trust` for this local Caddy installation and restart the launcher.
 Use Ctrl+C to stop the stack. Startup logs are in the ignored `.run/` folder.

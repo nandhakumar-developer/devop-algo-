@@ -461,6 +461,28 @@ def _websearch_spec_or_400(provider: str):
 # ---------------------------------------------------------------------------
 
 
+@agent_bp.route("/api/paper-order", methods=["POST"])
+@check_session_validity
+@limiter.limit("10 per minute")
+def agent_paper_order():
+    username = _current_user()
+    if not username:
+        return _error("Not authenticated", 401)
+    if request.content_length is None or request.content_length > 1024:
+        return _error("Invalid paper command size", 400)
+    body, error = _json_body()
+    if error:
+        return error
+    from services.agent.paper_commands import submit_paper_command
+
+    try:
+        result, status = submit_paper_command(username, session.get("broker"), body)
+    except Exception:
+        logger.exception("Chart Assistant paper command failed")
+        return _error("Paper order status could not be confirmed. Check the Analyzer order book before retrying.", 503)
+    return jsonify(result), status
+
+
 @agent_bp.route("/api/status", methods=["GET"])
 @check_session_validity
 @_api_limit

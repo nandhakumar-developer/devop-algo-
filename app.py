@@ -1279,4 +1279,12 @@ if __name__ == "__main__":
 
         install_signal_handlers()
 
-    socketio.run(app, host=host_ip, port=port, debug=debug, reloader_options=reloader_options)
+    socketio.run(
+        app,
+        host=host_ip,
+        port=port,
+        debug=debug,
+        reloader_options=reloader_options,
+        # The Windows local launcher redirects output and binds Flask to loopback.
+        allow_unsafe_werkzeug=os.name == "nt" and host_ip == "127.0.0.1",
+    )

@@ -383,11 +383,23 @@ describe('AgentPanel composer controls', () => {
  * cannot answer is worse than one that explains itself.
  */
 describe('AgentPanel setup gate', () => {
-  it('asks for a model instead of a question when none is configured', async () => {
+  it('answers chart commands locally when no model is configured', async () => {
     configured = false
-    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    wrap(
+      <AgentPanel
+        getChartContext={() => context()}
+        getCompletedCandles={() => [{ close: 1302, high: 1305, low: 1300 }]}
+        onChartCommand={vi.fn()}
+      />
+    )
 
-    expect(await screen.findByText('Set up your agent')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Local chart command'), 'analyze chart')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    expect(screen.getByText(/Last completed close 1,302/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Local chart command'), 'paper buy 1 NIFTY 50')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    expect(screen.getByText(/A cash paper order requires an NSE equity symbol/)).toBeInTheDocument()
     expect(screen.queryByLabelText('Message the agent')).not.toBeInTheDocument()
     expect(streams).toHaveLength(0)
   })

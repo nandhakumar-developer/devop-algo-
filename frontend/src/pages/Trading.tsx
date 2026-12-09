@@ -302,6 +302,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
 
   /* ── side panels ─────────────────────────────────────────────────────── */
   const [panel, setPanel] = useState<PanelId | null>(() => {
+    if (new URLSearchParams(window.location.search).get('panel') === 'agent') return 'agent'
     const saved = localStorage.getItem(PANEL_KEY)
     // Checked against the rail's own list rather than a second copy of it, so
     // a panel added or renamed there cannot leave this reading a stale name.
@@ -1743,6 +1744,14 @@ function TradingWorkspace({ account }: { account: string | null }) {
             <Suspense fallback={null}>
               <AgentPanel
                 getChartContext={readChartContext}
+                apiKey={apiKey}
+                getCompletedCandles={() => panelTarget()?.completedAssistantCandles() ?? []}
+                onBacktest={(file) => {
+                  if (!panelTarget()) return false
+                  setBacktestFile(file)
+                  setPanel('backtest')
+                  return true
+                }}
                 onChartCommand={applyChartCommands}
                 onCaptureChart={captureChart}
               />
