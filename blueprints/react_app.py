@@ -870,8 +870,8 @@ def serve_assets(filename):
         if _accepts_encoding(accept_encoding, encoding) and (
             assets_dir / (filename + ext)
         ).is_file():
-            # conditional=False disables Werkzeug's 206/Range handling, so the
-            # compressed representation is only ever served whole.
+            # Serve the compressed representation whole, while still allowing
+            # clients to revalidate it with the variant's own ETag.
             response = send_from_directory(assets_dir, filename + ext, conditional=False)
             response.headers["Content-Encoding"] = encoding
             # Type must reflect the ORIGINAL asset, not the .br/.gz wrapper.
@@ -879,6 +879,7 @@ def serve_assets(filename):
             if content_type:
                 response.headers["Content-Type"] = content_type
             response.headers["Accept-Ranges"] = "none"
+            response.make_conditional(request)
             break
     if response is None:
         response = send_from_directory(assets_dir, filename)
@@ -887,7 +888,7 @@ def serve_assets(filename):
     # new build produces new URLs and users never need to clear their cache.
     response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     # Set on every branch, not just the compressed ones — see the docstring.
-    response.headers["Vary"] = "Accept-Encoding"
+    response.vary.add("Accept-Encoding")
     return response
 
 

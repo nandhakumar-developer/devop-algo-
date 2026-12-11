@@ -2,14 +2,21 @@ import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { Providers } from '@/app/providers'
 import { AuthSync } from '@/components/auth/AuthSync'
-import { FullWidthLayout } from '@/components/layout/FullWidthLayout'
-import { Layout } from '@/components/layout/Layout'
 import { PageLoader } from '@/components/ui/page-loader'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { useBrokerStore } from '@/stores/brokerStore'
 
 // Lazy load all pages for code splitting
 // Public pages
+const Layout = lazy(() =>
+  import('@/components/layout/Layout').then(({ Layout }) => ({ default: Layout }))
+)
+const FullWidthLayout = lazy(() =>
+  import('@/components/layout/FullWidthLayout').then(({ FullWidthLayout }) => ({
+    default: FullWidthLayout,
+  }))
+)
+
 const Home = lazy(() => import('@/pages/Home'))
 const PortfolioBacktester = lazy(() => import('@/pages/PortfolioBacktester'))
 const PortfolioBacktesterResults = lazy(() => import('@/pages/PortfolioBacktesterResults'))

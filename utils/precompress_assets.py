@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import gzip
 import os
+import zlib
 from pathlib import Path
 
 from utils.logging import get_logger
@@ -72,17 +73,21 @@ def _is_compressible(path: Path) -> bool:
 def _is_current(source: Path, variant: Path) -> bool:
     """Whether ``variant`` was generated from the present contents of ``source``.
 
-    Compares mtimes rather than hashing: a ``git pull`` stamps every file it
-    rewrites with the checkout time, so a variant older than its source is
-    exactly the stale case that needs regenerating. A zero-length variant is
-    treated as stale so that a run interrupted before ``os.replace`` cannot
-    leave an empty file that would be served as a valid empty asset.
+    Compare mtimes on the common path. A rewrite can share a timestamp with
+    its variant on Windows, so verify the bytes when the times tie.
     """
     try:
         variant_stat = variant.stat()
-    except OSError:
+        if not variant_stat.st_size:
+            return False
+        source_time = source.stat().st_mtime_ns
+        if variant_stat.st_mtime_ns != source_time:
+            return variant_stat.st_mtime_ns > source_time
+        raw = source.read_bytes()
+        with gzip.open(variant, "rb") as compressed:
+            return compressed.read(len(raw) + 1) == raw
+    except (OSError, EOFError, zlib.error):
         return False
-    return variant_stat.st_size > 0 and variant_stat.st_mtime >= source.stat().st_mtime
 
 
 def _remove_variant(variant: Path) -> bool:

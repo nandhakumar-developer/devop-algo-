@@ -93,6 +93,30 @@ def gthread(monkeypatch):
     monkeypatch.setattr(tde.runtime, "gthread_active", lambda: True)
 
 
+def test_ranked_search_reuses_results_only_within_its_snapshot(fresh_cache, monkeypatch):
+    rank = fresh_cache._rank_symbol_matches
+    calls = []
+
+    def track_rank(snapshot, query, exchange, limit):
+        calls.append(query)
+        return rank(snapshot, query, exchange, limit)
+
+    monkeypatch.setattr(fresh_cache, "_rank_symbol_matches", track_rank)
+    first = tde._build_snapshot(_rows(EXPIRIES_A), "zerodha")
+    second = tde._build_snapshot(_rows(EXPIRIES_B), "zerodha")
+    # Scientific notation only matches the numeric strike, exercising mixed terms.
+    original = fresh_cache.search_symbols("nifty 1.005e4", "NFO", 4, snap=first)
+    expected = original.copy()
+    original.clear()
+    assert expected and all(row.strike == 10050 for row in expected)
+    assert fresh_cache.search_symbols(" NIFTY 1.005E4 ", "NFO", 4, snap=first) == expected
+    assert len(calls) == 1
+
+    updated = fresh_cache.search_symbols("nifty 1.005e4", "NFO", 4, snap=second)
+    assert updated and all(row.expiry in EXPIRIES_B for row in updated)
+    assert len(calls) == 2
+
+
 def test_readers_never_see_a_half_built_universe(fresh_cache, gthread, monkeypatch):
     query = FakeSymTokenQuery([_rows(EXPIRIES_A), _rows(EXPIRIES_B)])
     monkeypatch.setattr(symbol_module.SymToken, "query", query)

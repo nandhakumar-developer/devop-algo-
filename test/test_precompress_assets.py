@@ -135,8 +135,9 @@ def test_never_serves_a_stale_variant_after_an_in_place_rewrite(dist, monkeypatc
     source = dist / "assets" / "app-abc123.js"
     ensure_precompressed_assets(dist)
     stale = source.read_bytes()
-
-    source.write_bytes(os.urandom(4096))
+    variant_stat = (dist / "assets" / "app-abc123.js.gz").stat()
+    source.write_bytes(os.urandom(len(stale)))
+    os.utime(source, ns=(variant_stat.st_atime_ns, variant_stat.st_mtime_ns))
     ensure_precompressed_assets(dist)
 
     app = flask.Flask(__name__)
@@ -192,3 +193,20 @@ def test_serving_negotiates_the_generated_variant(dist, monkeypatch):
     assert "Content-Encoding" not in plain.headers
     assert plain.headers["Vary"] == "Accept-Encoding"
     assert plain.get_data() == (dist / "assets" / "app-abc123.js").read_bytes()
+
+    url = "/assets/app-abc123.js"
+    unchanged = client.get(
+        url, headers={"Accept-Encoding": "gzip", "If-None-Match": got.headers["ETag"]}
+    )
+    assert unchanged.status_code == 304
+    assert unchanged.headers["Vary"] == "Accept-Encoding"
+    assert unchanged.headers["Cache-Control"] == got.headers["Cache-Control"]
+
+    different = client.get(
+        url, headers={"Accept-Encoding": "gzip", "If-None-Match": plain.headers["ETag"]}
+    )
+    assert different.status_code == 200
+
+    ranged = client.get(url, headers={"Accept-Encoding": "gzip", "Range": "bytes=0-9"})
+    assert ranged.status_code == 200
+    assert ranged.get_data() == got.get_data()

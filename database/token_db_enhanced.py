@@ -9,14 +9,14 @@ import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import date, datetime, timedelta
 
 import pytz
 
 from utils import runtime
 from utils.constants import CRYPTO_EXCHANGES, FNO_EXCHANGES
 from utils.logging import get_logger
+from utils.thread_safe_cache import LockedTTLCache
 
 logger = get_logger(__name__)
 
@@ -152,8 +152,8 @@ class _SymbolSnapshot:
     Now a load builds a new snapshot off to the side and publishes it with one
     reference assignment, which is atomic in every runtime. A reader binds the
     snapshot once per call and sees either the whole old universe or the whole
-    new one. Sets are frozensets and per-exchange lists are tuples, so nothing
-    reachable from a published snapshot can change under a reader.
+    new one. Sets are frozensets and per-exchange lists are tuples, so the
+    indexes stay fixed. The search cache is local to this snapshot.
     """
 
     symbols: dict[str, SymbolData] = field(default_factory=dict)
@@ -179,6 +179,11 @@ class _SymbolSnapshot:
     active_broker: str | None = None
     session_start: datetime | None = None
     next_reset_time: datetime | None = None
+    search_results: LockedTTLCache = field(
+        default_factory=lambda: LockedTTLCache(maxsize=128, ttl=300),
+        compare=False,
+        repr=False,
+    )
 
     def is_valid(self) -> bool:
         """True when this snapshot is loaded and still inside its session."""
@@ -243,7 +248,7 @@ def _build_snapshot(symbols, broker: str) -> _SymbolSnapshot:
     ist_today = datetime.now(pytz.timezone("Asia/Kolkata")).date()
     # Tiny memo for repeated expiry strings (~thousands of FUT rows share
     # a few dozen distinct dates); strptime is cheap but not free.
-    _expiry_date_cache: dict[str, "datetime.date | None"] = {}
+    _expiry_date_cache: dict[str, date | None] = {}
 
     def _exp_to_date(exp_str):
         if not exp_str:
@@ -616,19 +621,30 @@ class BrokerSymbolCache:
         indices, without hardcoding any exchange.
         """
         snap = snap or self._snap
-        # Split query into terms
         query_upper = query.strip().upper()
-        terms = [term.strip().upper() for term in query.split() if term.strip()]
-        if not terms:
+        if not query_upper or limit <= 0:
             return []
 
-        # Parse numeric terms for strike matching
-        num_terms = []
-        for term in terms:
+        # Cap both entry count and size. Return a fresh list for each caller.
+        if limit <= 500 and len(query_upper) <= 128 and (exchange is None or len(exchange) <= 32):
+            key = (query_upper, exchange, limit)
+            matches = snap.search_results.get_or_load(
+                key, lambda: tuple(self._rank_symbol_matches(snap, query_upper, exchange, limit))
+            )
+            return list(matches)
+        return self._rank_symbol_matches(snap, query_upper, exchange, limit)
+
+    @staticmethod
+    def _rank_symbol_matches(
+        snap: _SymbolSnapshot, query_upper: str, exchange: str | None, limit: int
+    ) -> list[SymbolData]:
+        terms = []
+        for term in query_upper.split():
             try:
-                num_terms.append(float(term))
+                strike = float(term)
             except ValueError:
-                pass
+                strike = None
+            terms.append((term, strike))
 
         # Use exchange index if available - significantly faster
         exchange_rows = snap.by_exchange.get(exchange) if exchange else None
@@ -655,21 +671,15 @@ class BrokerSymbolCache:
 
             all_match = True
             symbol_term_match = True
-            for term in terms:
+            for term, strike in terms:
                 term_in_symbol = term in symbol_upper
                 term_match = (
                     term_in_symbol
                     or term in symbol_data.brsymbol.upper()
                     or (symbol_data.name and term in symbol_data.name.upper())
                     or (symbol_data.token and term in symbol_data.token)
+                    or (strike is not None and symbol_data.strike and strike == symbol_data.strike)
                 )
-                # Also check numeric terms against strike
-                if not term_match and num_terms and symbol_data.strike:
-                    try:
-                        if float(term) == symbol_data.strike:
-                            term_match = True
-                    except ValueError:
-                        pass
 
                 if not term_match:
                     all_match = False
@@ -1399,7 +1409,7 @@ def get_distinct_underlyings_cached(
             for underlying_set in index.values():
                 underlyings.update(underlying_set)
 
-        return sorted(list(underlyings))
+        return sorted(underlyings)
 
     # Fallback to database. The DB query returns all distinct names for the
     # exchange — that already matches `include_futures=True` semantics. For

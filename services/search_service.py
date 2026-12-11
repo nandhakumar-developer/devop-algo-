@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from database.auth_db import verify_api_key
 from database.qty_freeze_db import get_freeze_qty_for_option
@@ -45,8 +45,9 @@ def search_symbols(
 
         # Try cache-based search first
         cache = get_cache()
-        if cache.cache_loaded and cache.is_cache_valid():
-            results = cache.search_symbols(query, exchange, limit=500)
+        snapshot = cache.valid_snapshot()
+        if snapshot is not None:
+            results = cache.search_symbols(query, exchange, limit=500, snap=snapshot)
 
             if not results:
                 logger.info(f"No results found for query: {query}")
