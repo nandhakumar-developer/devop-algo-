@@ -108,7 +108,7 @@ export interface AgentPanelProps extends LocalChartAssistantProps {
   onCaptureChart?: () => Promise<File | null>
 }
 
-export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart, getCompletedCandles, onBacktest, apiKey }: AgentPanelProps) {
+export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart, getCompletedCandles, apiKey }: AgentPanelProps) {
   const { configured, loading } = useAgentConfigured()
   const threadRef = useRef<HTMLDivElement>(null)
 
@@ -182,7 +182,7 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart, ge
       </div>
 
       {!loading && !configured ? (
-        <LocalChartAssistant getChartContext={getChartContext} getCompletedCandles={getCompletedCandles} onBacktest={onBacktest} apiKey={apiKey} />
+        <LocalChartAssistant getChartContext={getChartContext} getCompletedCandles={getCompletedCandles} apiKey={apiKey} />
       ) : (
         <>
           {/* The one scrolling region. Positioned, because the pin reads

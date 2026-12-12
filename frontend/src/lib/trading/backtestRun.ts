@@ -1,80 +1,19 @@
-/**
- * Backtesting a saved OpenScript strategy, in the browser, over history.
- *
- * **Why there is no server call here beyond fetching bars.** The engine that
- * runs a compiled program is the package this page already imports to compile
- * one, and it is plain arithmetic over data with no dependency of its own. The
- * browser holds the program (it compiled it) and can fetch the bars (the chart
- * does it constantly), so a backtest is a function call rather than a service.
- * The server side of this platform runs a strategy LIVE, which is a different
- * problem with different reasons: a tab that closes must not stop a position.
- *
- * **What a run costs, measured in a browser on a real strategy.** A supertrend
- * that trades, which is an ordinary thing for somebody to backtest:
- *
- * ```
- *  20,000 bars    335ms in the engine,   402ms end to end
- * 100,000 bars  2,333ms in the engine, 2,549ms end to end
- * ```
- *
- * The gap between the two columns is the message crossing threads, which is a
- * copy of the bars in and a copy of the report back: about a fifth of a second
- * at the ceiling, against the seconds it is buying.
- *
- * **Measure in a browser and on a strategy somebody would actually run.** An
- * earlier set of figures taken in Node on a two-average script read about three
- * times faster and made a hundred thousand bars look like a slow button. It is
- * two and a half seconds. On this page the same thread draws a live chart and a
- * live price, so that is not a slow button: it is the terminal stopping while
- * a trader is watching it.
- *
- * **Which is why the run does not happen here when a worker can take it.** See
- * `runBacktestOffThread`: the engine is a pure function over data with no
- * dependency of its own, so it moves to a worker without changing an answer,
- * and the terminal keeps drawing while a hundred thousand bars are folded. This
- * path stays as the fallback for a browser or a test environment with no worker,
- * where a frozen second is still better than no backtest.
- *
- * Re-measure before moving `MAX_BARS` again, in a browser and on a strategy
- * that trades. The cost is close to linear in the bar count and very much not
- * constant per bar across strategies, so a number interpolated from readings
- * taken elsewhere looks convincing and is wrong by a multiple.
- */
-
+import { isAxiosError } from 'axios'
 import { apiClient } from '@/api/client'
-import { foldBacktest } from './backtestFold'
 import { runOnWorker, workersAvailable } from './backtestWorker'
 import type {
   BacktestMessage,
-  BacktestReply,
   RunInstrument,
   RunStop,
   ServedBars,
 } from './backtestWorkerProtocol'
 import { factsFor, type InstrumentFacts } from './instrumentFacts'
-import { compileSource, type EditorDiagnostic } from './openscriptFiles'
+import { compileSource, type CompileResult, type EditorDiagnostic } from './openscriptFiles'
 import { finerThanChart, languageInterval } from './openscriptIntervals'
 
 export type { RunInstrument, RunStop } from './backtestWorkerProtocol'
 
-/**
- * The most bars a run may cover before it is refused.
- *
- * A hundred thousand, which at a minute a bar is about a year of an Indian
- * session: the longest range somebody testing an intraday strategy asks for
- * before they are really asking a different question.
- *
- * **It is a ceiling and not a default.** The panel reaches back six months, so
- * an ordinary run is well under half of this and costs a fraction of the time;
- * the ceiling is headroom for a trader who widens the dates deliberately. That
- * separation is the point, because a run now also starts on its own when the
- * instrument or the interval changes, and a default that spent the whole
- * ceiling would put a second of work behind every symbol change.
- *
- * The cost at the ceiling is about two and a half seconds of folding on an
- * ordinary strategy, which is why a run goes to a worker where there is one and
- * why the ceiling is not the default. The measurements are in the module note.
- */
+/** Maximum bars accepted for each historical series. */
 export const MAX_BARS = 100000
 
 /** What the history API answers with, one object per bar. */
@@ -139,11 +78,93 @@ export interface BacktestRequest {
   endDate: string
   apiKey: string
   signal?: AbortSignal
+  onProgress?: (phase: string) => void
+}
+
+type HistoryQuery = Pick<BacktestRequest, 'symbol' | 'exchange' | 'interval' | 'startDate' | 'endDate' | 'apiKey' | 'signal'>
+
+interface CachedHistory {
+  bars: EngineBar[]
+  expires: number
+}
+
+interface BacktestCache {
+  history: Map<string, CachedHistory>
+  barCount: number
+  compiled?: { file: string; source: string; result: CompileResult }
+  report?: { key: string; bars: EngineBar[]; served: ServedBars[]; outcome: BacktestOutcome }
+}
+
+const MAX_CACHED_BARS = 150_000
+const MAX_CACHED_RANGES = 12
+const MINUTE = 60_000
+let accountCache: { apiKey: string; cache: BacktestCache } | undefined
+
+function cacheFor(apiKey: string): BacktestCache {
+  if (accountCache?.apiKey !== apiKey) {
+    accountCache = { apiKey, cache: { history: new Map(), barCount: 0 } }
+  }
+  return accountCache.cache
+}
+
+export function clearBacktestCache(): void {
+  accountCache = undefined
+}
+
+async function historyFor(query: HistoryQuery, cache: BacktestCache) {
+  const key = JSON.stringify([query.exchange, query.symbol, query.interval, query.startDate, query.endDate])
+  const cached = cache.history.get(key)
+  if (cached) {
+    cache.history.delete(key)
+    if (cached.expires > Date.now()) {
+      cache.history.set(key, cached)
+      return { bars: cached.bars, count: cached.bars.length }
+    }
+    cache.barCount -= cached.bars.length
+  }
+
+  const { data } = await apiClient.post<{ status: string; data?: HistoryRow[]; message?: string }>(
+    '/history',
+    {
+      apikey: query.apiKey,
+      symbol: query.symbol,
+      exchange: query.exchange,
+      interval: query.interval,
+      start_date: query.startDate,
+      end_date: query.endDate,
+    },
+    { signal: query.signal }
+  )
+  if (data?.status !== 'success') {
+    return { problem: data?.message || 'History could not be read for this instrument.' }
+  }
+  const rows = data.data ?? []
+  if (query.signal?.aborted || rows.length === 0 || rows.length > MAX_BARS) {
+    return { bars: [], count: rows.length }
+  }
+
+  const bars = barsFromHistory(rows)
+  const now = Date.now()
+  // Recent ranges may contain an incomplete candle or a late settlement correction.
+  const recent = Date.parse(query.endDate) >= now - 48 * 60 * MINUTE
+  const previous = cache.history.get(key)
+  if (previous) cache.barCount -= previous.bars.length
+  cache.history.delete(key)
+  cache.history.set(key, { bars, expires: now + (recent ? MINUTE : 15 * MINUTE) })
+  cache.barCount += bars.length
+  for (const [oldKey, entry] of cache.history) {
+    if (cache.barCount <= MAX_CACHED_BARS && cache.history.size <= MAX_CACHED_RANGES) break
+    cache.history.delete(oldKey)
+    cache.barCount -= entry.bars.length
+  }
+  return { bars, count: bars.length }
 }
 
 /** What a run produced, or the one thing that stopped it. */
 export interface BacktestOutcome {
   ok: boolean
+  /** The outcome was reused from a completed run with the same data and settings. */
+  cached?: boolean
   /** A failure that is not about the script: no bars, no network, too many bars. */
   problem?: string
   /** The script's own diagnostics, when it is the script that is wrong. */
@@ -353,7 +374,15 @@ export function barsFromHistory(rows: readonly HistoryRow[]): EngineBar[] {
  * on the stored tick and lot size when the session facts are what is missing.
  */
 export async function runBacktest(request: BacktestRequest): Promise<BacktestOutcome> {
-  const compiled = await compileSource(request.file, request.source)
+  if (!workersAvailable()) return refused('Backtesting requires Web Worker support in your browser.')
+  if (request.signal?.aborted) return refused('Backtest stopped.')
+  request.onProgress?.('Compiling strategy…')
+  const cache = cacheFor(request.apiKey)
+  const prior = cache.compiled
+  const compiled = prior?.file === request.file && prior.source === request.source
+    ? prior.result
+    : await compileSource(request.file, request.source)
+  if (request.signal?.aborted) return refused('Backtest stopped.')
   if (compiled.problem) return refused(compiled.problem)
   if (!compiled.ok || !compiled.program) {
     return { ok: false, diagnostics: compiled.diagnostics }
@@ -364,43 +393,33 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     )
   }
 
-  // Never rejects: a failure is an absence, which the lines below handle.
+  cache.compiled = { file: request.file, source: request.source, result: compiled }
   const factsPending = factsFor(request.symbol, request.exchange)
 
-  let rows: HistoryRow[]
+  request.onProgress?.('Loading chart history…')
+  let bars: EngineBar[]
   try {
-    const res = await apiClient.post<{ status: string; data?: HistoryRow[]; message?: string }>(
-      '/history',
-      {
-        apikey: request.apiKey,
-        symbol: request.symbol,
-        exchange: request.exchange,
-        interval: request.interval,
-        start_date: request.startDate,
-        end_date: request.endDate,
-      },
-      { signal: request.signal }
-    )
-    if (res.data?.status !== 'success') {
-      return refused(res.data?.message || 'History could not be read for this instrument.')
+    const history = await historyFor(request, cache)
+    if (request.signal?.aborted) return refused('Backtest stopped.')
+    if (history.problem) return refused(history.problem)
+    if (!history.bars || history.count === 0) {
+      return refused('No bars came back for that instrument over that range.')
     }
-    rows = res.data.data ?? []
-  } catch {
-    return refused('History could not be reached.')
+    if (history.count > MAX_BARS) {
+      return refused(
+        `That range is ${history.count.toLocaleString()} bars and this runs up to ` +
+          `${MAX_BARS.toLocaleString()}. Shorten the range or use a larger interval.`
+      )
+    }
+    bars = history.bars
+  } catch (error) {
+    if (request.signal?.aborted) return refused('Backtest stopped.')
+    const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined
+    return refused(detail || 'Chart history could not be loaded. Check the broker connection and try again.')
   }
 
-  if (rows.length === 0) {
-    return refused('No bars came back for that instrument over that range.')
-  }
-  if (rows.length > MAX_BARS) {
-    return refused(
-      `That range is ${rows.length.toLocaleString()} bars and this runs up to ` +
-        `${MAX_BARS.toLocaleString()}. Shorten the range or use a larger interval.`
-    )
-  }
-
-  const bars = barsFromHistory(rows)
   const facts = await factsPending
+  if (request.signal?.aborted) return refused('Backtest stopped.')
   const contract = facts
     ? contractFromFacts(request.symbol, request.exchange, facts)
     : await contractFor(request.symbol, request.exchange, request.apiKey, request.signal)
@@ -424,14 +443,40 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
   }
   const inputs = (request.inputs ?? {}) as Record<string, unknown>
 
-  const served = await servedFor(program, inputs, instrument, request)
-  if (typeof served === 'string') return refused(served)
+  if (request.signal?.aborted) return refused('Backtest stopped.')
+  request.onProgress?.('Preparing strategy data…')
+  const series = await servedFor(program, inputs, instrument, request, cache)
+  if (typeof series === 'string') return refused(series)
 
-  const folded = await fold(
-    { program, bars, contract: priced, inputs, instrument, ...(served.length > 0 ? { served } : {}) },
-    request.signal
-  )
-  if (folded === null) return refused('This run was stopped.')
+  if (request.signal?.aborted) return refused('Backtest stopped.')
+  const { served, complete } = series
+  const reportKey = JSON.stringify([request.file, request.source, Object.entries(inputs).sort(), contract, instrument])
+  const previous = cache.report
+  if (
+    complete && previous?.key === reportKey && previous.bars === bars &&
+    previous.served.length === served.length &&
+    served.every((entry, index) => {
+      const old = previous.served[index]
+      return entry.bars === old.bars && entry.instrument === old.instrument &&
+        entry.exchange === old.exchange && entry.interval === old.interval
+    })
+  ) {
+    return { ...previous.outcome, cached: true }
+  }
+  request.onProgress?.('Running strategy…')
+  const message: BacktestMessage = {
+    program, bars, contract: priced, inputs, instrument, ...(served.length > 0 ? { served } : {}),
+  }
+  let folded
+  try {
+    folded = await runOnWorker(message, request.signal)
+  } catch (error) {
+    if (request.signal?.aborted) return refused('Backtest stopped.')
+    const reason = error instanceof Error ? error.message : 'Unknown worker error'
+    return refused(`Backtest worker failed: ${reason}. Try a shorter date range or reload the chart.`)
+  }
+
+  if (request.signal?.aborted) return refused('Backtest stopped.')
 
   // A run can be refused before its first bar: a cost model stated twice, a
   // quantity in a unit a backtest cannot size, a schedule it cannot evaluate.
@@ -441,7 +486,7 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     return refused(folded.code ? `${folded.code}: ${folded.message}` : folded.message)
   }
 
-  return {
+  const outcome: BacktestOutcome = {
     ok: true,
     summary: folded.report.summary,
     trades: folded.report.trades as Record<string, unknown>[],
@@ -454,26 +499,15 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     ...(folded.stopped ? { stopped: folded.stopped } : {}),
     program,
   }
+  if (
+    complete && !outcome.stopped &&
+    served.reduce((count, entry) => count + entry.bars.length, bars.length) <= MAX_CACHED_BARS
+  ) {
+    cache.report = { key: reportKey, bars, served, outcome }
+  }
+  return outcome
 }
 
-/**
- * Run the engine, on a worker where there is one and on this thread otherwise.
- *
- * **The fallback is not a lesser answer, only a slower page.** The engine is a
- * pure function over data, so both paths compute the same report from the same
- * inputs; what differs is whether the chart keeps drawing while it happens. So
- * a browser that will not start a worker, a policy that refuses the file, a
- * test environment that has none, all still get a backtest.
- *
- * **A worker that fails to start is retried inline; a run it refuses is not.**
- * Those are different things and conflating them is the mistake worth naming: a
- * refusal is the engine's answer and would be the same answer inline, so
- * running it again would cost a second full fold to be told what we already
- * know. Only a worker that never got to run is worth repeating.
- *
- * Answers `null` for a run that was abandoned, which is a run nobody is waiting
- * for rather than a run that failed.
- */
 /** Minutes this platform's history serves an intraday interval at. */
 const HISTORY_MINUTES = new Set([1, 2, 3, 5, 10, 15, 20, 30, 60, 120, 180, 240])
 
@@ -530,8 +564,9 @@ async function servedFor(
   program: unknown,
   inputs: Record<string, unknown>,
   instrument: RunInstrument,
-  request: BacktestRequest
-): Promise<ServedBars[] | string> {
+  request: BacktestRequest,
+  cache: BacktestCache
+): Promise<{ served: ServedBars[]; complete: boolean } | string> {
   const asked: AskedRead[] = []
   try {
     const engine = await import('openalgo-script')
@@ -548,7 +583,7 @@ async function servedFor(
       },
     })
   } catch {
-    return []
+    return { served: [], complete: false }
   }
 
   const wanted = new Map<string, AskedRead & { instrument: string }>()
@@ -566,64 +601,39 @@ async function servedFor(
   }
 
   const served: ServedBars[] = []
+  let complete = true
   for (const query of wanted.values()) {
+    if (request.signal?.aborted) return 'Backtest stopped.'
     const code = historyInterval(query.interval)
     if (code === null) continue
-    let rows: HistoryRow[]
     try {
-      const res = await apiClient.post<{ status: string; data?: HistoryRow[]; message?: string }>(
-        '/history',
-        {
-          apikey: request.apiKey,
-          symbol: query.instrument,
-          exchange: query.exchange ?? request.exchange,
-          interval: code,
-          start_date: request.startDate,
-          end_date: request.endDate,
-        },
-        { signal: request.signal }
-      )
-      if (res.data?.status !== 'success') continue
-      rows = res.data.data ?? []
+      const history = await historyFor({
+        ...request,
+        symbol: query.instrument,
+        exchange: query.exchange ?? request.exchange,
+        interval: code,
+      }, cache)
+      if (history.count !== undefined && history.count > MAX_BARS) {
+        return (
+          `The ${code} bars of ${query.instrument} a read in this strategy needs come to ` +
+          `${history.count.toLocaleString()} over that range, and a run takes up to ` +
+          `${MAX_BARS.toLocaleString()}. Shorten the range.`
+        )
+      }
+      if (!history.bars?.length) {
+        complete = false
+        continue
+      }
+      served.push({
+        instrument: query.instrument,
+        exchange: query.exchange,
+        interval: query.interval,
+        bars: history.bars,
+      })
     } catch {
-      if (request.signal?.aborted) return 'This run was stopped.'
-      continue
-    }
-    if (rows.length > MAX_BARS) {
-      return (
-        `The ${code} bars of ${query.instrument} a read in this strategy needs come to ` +
-        `${rows.length.toLocaleString()} over that range, and a run takes up to ` +
-        `${MAX_BARS.toLocaleString()}. Shorten the range.`
-      )
-    }
-    served.push({
-      instrument: query.instrument,
-      exchange: query.exchange,
-      interval: query.interval,
-      bars: barsFromHistory(rows),
-    })
-  }
-  return served
-}
-
-async function fold(
-  message: BacktestMessage,
-  signal?: AbortSignal
-): Promise<BacktestReply | null> {
-  if (workersAvailable()) {
-    try {
-      return await runOnWorker(message, signal)
-    } catch (stopped) {
-      if (signal?.aborted) return null
-      // Logged rather than shown. The trader asked for a backtest, not for a
-      // report on how it was scheduled, and the run below answers them.
-      console.warn('The backtest worker could not be used; running on this thread.', stopped)
+      if (request.signal?.aborted) return 'Backtest stopped.'
+      complete = false
     }
   }
-
-  if (signal?.aborted) return null
-  // The same function the worker calls, so this thread states exactly what a
-  // worker would have. It freezes the page for as long as it takes; see the
-  // module note for what that cost is at each size.
-  return foldBacktest(message)
+  return { served, complete }
 }

@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { readIndex } from '@/lib/trading/localMarketAnalysis'
-import { kindOf, listScripts, readScript } from '@/lib/trading/openscriptFiles'
 
 type Candle = { close: number; high: number; low: number }
 type Message = { id: number; prompt: string; answer: string }
@@ -13,7 +12,6 @@ type Message = { id: number; prompt: string; answer: string }
 export interface LocalChartAssistantProps {
   getChartContext: () => ChartContext | null
   getCompletedCandles?: () => readonly Candle[]
-  onBacktest?: (file: string) => boolean
   apiKey?: string
 }
 
@@ -51,11 +49,10 @@ function paperPreview(command: string, chart: ChartContext | null) {
   return `Paper order preview · ${side.toUpperCase()} ${quantity} ${chart.symbol} · NSE intraday.${estimate} Review and submit through the normal OpenAlgo ticket only after confirming Analyzer mode.`
 }
 
-export function LocalChartAssistant({ getChartContext, getCompletedCandles, onBacktest, apiKey }: LocalChartAssistantProps) {
+export function LocalChartAssistant({ getChartContext, getCompletedCandles, apiKey }: LocalChartAssistantProps) {
   const inputId = useId()
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState<Message[]>([])
-  const [pending, setPending] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const request = useRef<AbortController | null>(null)
   const id = useRef(0)
@@ -71,7 +68,6 @@ export function LocalChartAssistant({ getChartContext, getCompletedCandles, onBa
     const prompt = input.trim()
     if (!prompt || request.current || working) return
     setInput('')
-    setPending(null)
     const command = prompt.toLowerCase().replace(/\s+/g, ' ').replace(/[?.!]$/, '')
     const chart = getChartContext()
     const explicitOrder = /^paper (buy|sell) ([1-9]\d{0,4}) ([a-z0-9][a-z0-9&-]{0,29}) at (\d{1,5}(?:\.\d{1,2})?)$/.exec(command)
@@ -140,29 +136,7 @@ export function LocalChartAssistant({ getChartContext, getCompletedCandles, onBa
       answer(prompt, paperPreview(command.replace(/\bnifty 50$/, 'nifty50'), chart))
       return
     }
-    const backtest = /^backtest (.+)$/.exec(command)
-    if (!backtest || !onBacktest) {
-      answer(prompt, 'Try “analyze chart”, “paper buy 2 SBIN” or “backtest YOUR_STRATEGY_FILE”.')
-      return
-    }
-
-    const controller = new AbortController()
-    request.current = controller
-    try {
-      const file = (await listScripts(controller.signal)).find((script) => script.file.toLowerCase() === backtest[1])
-      if (!file || await kindOf(await readScript(file.file, controller.signal)) !== 'strategy') {
-        answer(prompt, 'Enter the exact saved OpenScript strategy filename. A study needs strategy entry and exit rules before it can be backtested.')
-        return
-      }
-      if (!controller.signal.aborted) {
-        setPending(file.file)
-        answer(prompt, `Run ${file.file} in OpenAlgo’s Backtest panel using the focused chart?`)
-      }
-    } catch {
-      if (!controller.signal.aborted) answer(prompt, 'OpenAlgo could not read the saved strategy. Check the OpenScript panel and try again.')
-    } finally {
-      request.current = null
-    }
+    answer(prompt, 'Try “analyze chart” or “paper buy 2 SBIN”.')
   }
 
   return (
@@ -175,12 +149,6 @@ export function LocalChartAssistant({ getChartContext, getCompletedCandles, onBa
             <p className="whitespace-pre-line text-muted-foreground">{message.answer}</p>
           </div>
         ))}
-        {pending && (
-          <Button type="button" size="sm" onClick={() => {
-            if (onBacktest?.(pending)) setPending(null)
-            else answer('Backtest', 'Load a chart before starting the backtest.')
-          }}>Run backtest</Button>
-        )}
       </div>
       <form className="shrink-0 space-y-2 border-t border-border px-3 py-2.5" onSubmit={(event) => {
         event.preventDefault()

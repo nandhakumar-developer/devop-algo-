@@ -35,8 +35,15 @@ vi.mock('./instrumentFacts', () => ({
   factsFor: (...args: unknown[]) => factsFor(...args),
 }))
 
+// Call the same simulation handler the browser worker calls.
+vi.mock('./backtestWorker', async () => ({
+  runOnWorker: (await import('./backtestFold')).foldBacktest,
+  workersAvailable: () => true,
+}))
+
 const {
   barsFromHistory,
+  clearBacktestCache,
   contractFor,
   contractFromFacts,
   engineInterval,
@@ -92,6 +99,7 @@ function ran(summary: Record<string, unknown> = { netProfit: 10 }) {
 }
 
 beforeEach(() => {
+  clearBacktestCache()
   vi.clearAllMocks()
   factsFor.mockResolvedValue(undefined)
 })
@@ -558,5 +566,60 @@ describe('reads the chart bars cannot answer', () => {
     await runBacktest(aRequest())
 
     expect(backtest.mock.calls[0][3]).not.toHaveProperty('requestBars')
+  })
+})
+
+describe('backtest cache', () => {
+  it('reuses the report for identical runs and keeps the candle cache when inputs change', async () => {
+    compiles()
+    answering([row(0), row(1)])
+    ran()
+    const request = aRequest({ inputs: { length: 21 } })
+    expect((await runBacktest(request)).ok).toBe(true)
+    expect(await runBacktest(request)).toMatchObject({ ok: true, cached: true })
+    expect(backtest).toHaveBeenCalledTimes(1)
+    expect(compileSource).toHaveBeenCalledTimes(1)
+
+    expect((await runBacktest({ ...request, inputs: { length: 9 } })).ok).toBe(true)
+    expect(backtest).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls.filter(([url]) => url === '/history')).toHaveLength(1)
+  })
+
+  it('fetches new candles for different dates, symbols, or accounts and recompiles edited code', async () => {
+    compiles()
+    answering([row(0), row(1)])
+    ran()
+    const request = aRequest()
+    await runBacktest(request)
+    await runBacktest({ ...request, source: 'strategy("edited")' })
+    expect(compileSource).toHaveBeenCalledTimes(2)
+    expect(backtest).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls.filter(([url]) => url === '/history')).toHaveLength(1)
+
+    await runBacktest({ ...request, symbol: 'BBB' })
+    await runBacktest({ ...request, endDate: '2026-02-02' })
+    await runBacktest({ ...request, apiKey: 'other-account' })
+    expect(post.mock.calls.filter(([url]) => url === '/history')).toHaveLength(4)
+  })
+
+  it('refreshes recent candles and their report after one minute', async () => {
+    const clock = vi.spyOn(Date, 'now')
+    const now = Date.UTC(2026, 1, 1, 10)
+    clock.mockReturnValue(now)
+    try {
+      compiles()
+      answering([row(0), row(1)])
+      ran()
+      await runBacktest(aRequest())
+      clock.mockReturnValue(now + 59_000)
+      await runBacktest(aRequest())
+      expect(post.mock.calls.filter(([url]) => url === '/history')).toHaveLength(1)
+      clock.mockReturnValue(now + 61_000)
+      await runBacktest(aRequest())
+      expect(post.mock.calls.filter(([url]) => url === '/history')).toHaveLength(2)
+      expect(backtest).toHaveBeenCalledTimes(2)
+    } finally {
+      clock.mockRestore()
+    }
   })
 })

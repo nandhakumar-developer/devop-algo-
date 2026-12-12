@@ -1,21 +1,3 @@
-/**
- * Backtesting a saved strategy, beside the chart it will trade.
- *
- * Sits on the same rail as the script editor and wears the same clothes,
- * because the two are one activity seen twice: a trader writes a strategy in
- * one panel and asks what it would have done in the other, over the instrument
- * the chart is already showing.
- *
- * **The instrument and the interval are the chart's, not this panel's.** A
- * backtest of something other than what the trader is looking at is the one
- * result they will misread, so there is no symbol box here. Changing the chart
- * changes what runs.
- *
- * **Only strategies are offered.** A study plots and places no orders, so it
- * has no trades, no equity curve and no report. Listing studies here would be
- * offering a button that can only ever answer with a refusal.
- */
-
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { cn } from '@/lib/utils'
@@ -98,21 +80,8 @@ interface Props {
   onRan?(): void
 }
 
-/**
- * How far back a run reaches when the panel is first opened.
- *
- * **Coupled to `MAX_BARS`, which is why the number is written down here rather
- * than chosen.** A hundred and eighty days is about a hundred and twenty three
- * trading sessions, and an Indian equity session is 375 minutes, so the default
- * range at the finest interval asks for roughly forty six thousand bars. That
- * sits just under the ceiling on purpose: the panel's own default has to be a
- * range the panel will actually run, and before the ceiling was raised this
- * default was refused outright at one minute.
- *
- * Raising this without raising `MAX_BARS` puts the panel back in that state,
- * where the first thing a trader sees on opening it is a refusal.
- */
 export const DEFAULT_DAYS = 180
+const RUN_TIMEOUT_MS = 120_000
 
 function isoDaysAgo(days: number): string {
   const at = new Date()
@@ -281,11 +250,20 @@ export function BacktestPanel({
    * change would be this panel overruling a decision they made on purpose.
    */
   const [datesAreTheirs, setDatesAreTheirs] = useState(false)
-  const [running, setRunning] = useState(false)
+  const [phase, setPhase] = useState('')
+  const [notice, setNotice] = useState('')
+  const [runDates, setRunDates] = useState({ from: '', to: '' })
+  const running = phase !== ''
   const [outcome, setOutcome] = useState<BacktestOutcome | null>(null)
   const inflight = useRef<AbortController | null>(null)
-  /** The strategy and instrument the automatic run last covered. See below. */
-  const ranAutomatically = useRef('')
+  const targetKey = useRef('')
+
+  const cancelRun = useCallback(() => {
+    const controller = inflight.current
+    inflight.current = null
+    controller?.abort()
+    setPhase('')
+  }, [])
 
   // Only strategies, which means reading each script to ask what it declares
   // itself to be. The list is small and this happens once per panel open.
@@ -315,47 +293,23 @@ export function BacktestPanel({
     }
   }, [])
 
-  // **The chart is not a React value, so the page says when it has changed.**
-  // It is a library holding its own state and there is nothing here to depend
-  // on, which is why this used to be read on a one second timer: a question
-  // asked constantly and answered differently a few times a day.
-  //
-  // `chartRevision` is bumped by the page when the focused pane, its instrument
-  // or its timeframe changes, which is the whole of what this reads. The run
-  // does not rely on any of it: it reads its own, fresh, at the moment it
-  // starts.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the revision is the signal to re-read, not a value read here
+  // The terminal signals changes to the focused chart through chartRevision.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: chartRevision is the terminal's change signal
   useEffect(() => {
-    const now = getChartContext()
-    setTarget((held) =>
-      now &&
-      (held?.symbol !== now.symbol ||
-        held?.exchange !== now.exchange ||
-        held?.interval !== now.interval)
-        ? { symbol: now.symbol, exchange: now.exchange, interval: now.interval }
-        : now
-          ? held
-          : null
-    )
-  }, [getChartContext, chartRevision])
+    const chart = getChartContext()
+    const key = chart ? JSON.stringify([chart.exchange, chart.symbol, chart.interval]) : ''
+    if (targetKey.current === key) return
+    targetKey.current = key
+    cancelRun()
+    setOutcome(null)
+    setNotice('')
+    markChart.current?.([])
+    setMarked(0)
+    setTarget(chart && { symbol: chart.symbol, exchange: chart.exchange, interval: chart.interval })
+  }, [getChartContext, chartRevision, cancelRun])
 
   useEffect(() => () => inflight.current?.abort(), [])
 
-  // -- the range follows the timeframe --------------------------------------
-  //
-  // **A range that is right for one interval is wrong for another.** Two months
-  // of one minute bars is forty sessions of trading; two months of daily bars is
-  // forty bars, which answers nothing. So the default reaches back by interval
-  // rather than by a single number: months on an intraday frame, years on a
-  // daily one. `backtestLookbackDays` holds the rule and the bar counts it rests
-  // on.
-  //
-  // It is also what keeps an ordinary run cheap. A run starts on its own
-  // whenever the instrument or the interval changes, so the default range is
-  // paid on every symbol switch: a year of one minute bars would be tens of
-  // megabytes fetched and seconds of folding, each time.
-  //
-  // Only while the dates are still this panel's. See `datesAreTheirs`.
   const interval = target?.interval ?? ''
   useEffect(() => {
     if (!interval || datesAreTheirs) return
@@ -363,42 +317,6 @@ export function BacktestPanel({
     setTo(today())
   }, [interval, datesAreTheirs])
 
-  // A file handed over from another panel: select it. The run follows from the
-  // selection, below, rather than being started here as well, because two paths
-  // that both start a run are two paths that both start the same run.
-  //
-  // Kept as an effect on the prop rather than a method, because the panel may
-  // not be mounted at the moment the button is pressed and the request has to
-  // survive until it is.
-  //
-  // The request is `runFile` and only `runFile`: `onRan` is rebuilt by its
-  // owner, and listing it would re-select the handed-over strategy over a
-  // choice the trader had since made.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runFile is the request; the rest would re-fire it
-  useEffect(() => {
-    if (!runFile) return
-    setFile(runFile)
-    // Handing over the strategy already selected must still run it: that press
-    // is a trader asking for this strategy on this chart, and answering it with
-    // nothing because the name matched reads as the button being broken.
-    ranAutomatically.current = ''
-    onRan?.()
-  }, [runFile])
-
-  // Read off the last run's program: what this script takes as inputs, and what
-  // it declares about itself. Both are the program's own, so nothing here is a
-  // second opinion about a default or a capital.
-  // -- the controls, which exist before the first run ----------------------
-  //
-  // **Read by compiling the chosen script, not by waiting for a report.** These
-  // all used to come off the last run's program, so a strategy that had not run
-  // yet had no controls at all: the trader picked it, saw an empty panel, and
-  // had nothing to change. Worse, a run refused for any reason left the panel
-  // permanently bare, which is what a ceiling that was too low did.
-  //
-  // The run's own program still wins once there is one. It is the program that
-  // actually produced the figures on screen, so the settings shown beside them
-  // are the settings they were computed under.
   const [chosen, setChosen] = useState<unknown>(null)
 
   useEffect(() => {
@@ -407,9 +325,11 @@ export function BacktestPanel({
       return
     }
     let live = true
+    const controller = new AbortController()
+    setChosen(null)
     void (async () => {
       try {
-        const source = await readScript(file)
+        const source = await readScript(file, controller.signal)
         const built = await compileSource(file, source)
         if (!live) return
         setChosen(built.ok && built.program !== undefined ? JSON.parse(built.program) : null)
@@ -421,23 +341,22 @@ export function BacktestPanel({
     })()
     return () => {
       live = false
+      controller.abort()
     }
   }, [file])
 
-  const shown = outcome?.program ?? chosen
-  const declaredInputs = useMemo(() => inputsOf(shown), [shown])
+  const declarations = useMemo(() => inputsOf(chosen), [chosen])
 
   useEffect(() => {
     if (controlsAreTheirs) return
-    setShowControls(declaredInputs.length > 0)
-  }, [declaredInputs, controlsAreTheirs])
+    setShowControls(declarations.length > 0)
+  }, [declarations, controlsAreTheirs])
 
-  const declarations = useMemo(() => inputsOf(shown), [shown])
-  const declared = useMemo(() => declaredOf(shown), [shown])
+  const declared = useMemo(() => declaredOf(chosen), [chosen])
 
   // Where the order size comes from, which the language decides and this only
   // reports. See `strategyQuantity.ts`: what the script states, runs.
-  const quantity = useMemo(() => quantityOf(shown), [shown])
+  const quantity = useMemo(() => quantityOf(chosen), [chosen])
   const sending = useMemo(() => unitsFor(quantity, edited), [quantity, edited])
 
   // -- the position the strategy is still in --------------------------------
@@ -456,8 +375,9 @@ export function BacktestPanel({
   // socket is not there and stops work while the tab is hidden. All that is
   // wanted from it is the last price of the instrument this position is in.
   const watching = useMemo<PriceableItem[]>(
-    () => (holding && target ? [{ symbol: target.symbol, exchange: target.exchange }] : []),
-    [holding, target]
+    () => (holding && target && runDates.to === today() && !outcome?.stopped
+      ? [{ symbol: target.symbol, exchange: target.exchange }] : []),
+    [holding, outcome?.stopped, runDates.to, target]
   )
   const { data: quoted, isLive } = useLivePrice(watching, { enabled: watching.length > 0 })
   const livePrice = quoted[0]?.ltp ?? null
@@ -473,180 +393,199 @@ export function BacktestPanel({
     [holding, livePrice, outcome?.contract?.pointValue]
   )
 
+  const validDates = Boolean(from && to && from <= to)
   const runNamed = useCallback(
     async (which: string) => {
-    const chart = getChartContext()
-    if (!which || !chart) return
+      const chart = getChartContext()
+      if (!which || !chart || !validDates) return
 
-    inflight.current?.abort()
-    const controller = new AbortController()
-    inflight.current = controller
+      cancelRun()
+      const controller = new AbortController()
+      inflight.current = controller
+      setPhase('Reading strategy…')
+      setNotice('')
+      setOutcome(null)
+      setRunDates({ from, to })
+      markChart.current?.([])
+      setMarked(0)
 
-    setRunning(true)
-    setOutcome(null)
-    try {
-      const source = await readScript(which, controller.signal)
-      const result = await runBacktest({
-        file: which,
-        source,
-        symbol: chart.symbol,
-        exchange: chart.exchange,
-        interval: chart.interval,
-        startDate: from,
-        endDate: to,
-        apiKey,
-        inputs: settingsFromForm(declarations, edited),
-        signal: controller.signal,
-      })
-      if (controller.signal.aborted) return
-      setOutcome(result)
+      const timer = window.setTimeout(() => {
+        if (inflight.current !== controller) return
+        cancelRun()
+        setOutcome({
+          ok: false,
+          problem: 'Backtest timed out. Try a shorter date range or a larger chart interval.',
+        })
+      }, RUN_TIMEOUT_MS)
+      controller.signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true })
 
-      // The fills go on the price as soon as they exist. A previous run's marks
-      // are replaced rather than added to, and a run that produced none clears
-      // them, so what is on the chart is always this run and only this run.
-      if (onMarkChart) {
-        if (showMarks) {
-          const marks = result.ok ? chartMarkersFrom(result.markers ?? []) : []
-          // Tied to the strategy, so removing it from the chart takes these
-          // marks down with it, and the count beside the button stops.
+      try {
+        const source = await readScript(which, controller.signal)
+        if (controller.signal.aborted) return
+        const result = await runBacktest({
+          file: which,
+          source,
+          symbol: chart.symbol,
+          exchange: chart.exchange,
+          interval: chart.interval,
+          startDate: from,
+          endDate: to,
+          apiKey,
+          inputs: which === file ? settingsFromForm(declarations, edited) : {},
+          signal: controller.signal,
+          onProgress: (step) => {
+            if (!controller.signal.aborted) setPhase(step)
+          },
+        })
+        if (controller.signal.aborted) return
+
+        const current = getChartContext()
+        if (current?.symbol !== chart.symbol || current.exchange !== chart.exchange ||
+          current.interval !== chart.interval) return
+
+        setOutcome(result)
+        if (showMarks && markChart.current && result.ok) {
+          const marks = chartMarkersFrom(result.markers ?? [])
           const owner = { file: which, onCleared: () => setMarked(0) }
-          setMarked(onMarkChart(marks, owner) ? marks.length : null)
-        } else {
-          onMarkChart([])
-          setMarked(0)
+          setMarked(markChart.current(marks, owner) ? marks.length : null)
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setOutcome({
+            ok: false,
+            problem: error instanceof Error ? error.message : 'The backtest could not finish.',
+          })
+        }
+      } finally {
+        window.clearTimeout(timer)
+        if (inflight.current === controller) {
+          inflight.current = null
+          setPhase('')
         }
       }
-    } catch {
-      if (!controller.signal.aborted) {
-        setOutcome({ ok: false, problem: 'The script could not be read.' })
-      }
-    } finally {
-      if (!controller.signal.aborted) setRunning(false)
-    }
     },
-    [apiKey, declarations, edited, from, getChartContext, onMarkChart, showMarks, to]
+    [apiKey, cancelRun, declarations, edited, file, from, getChartContext, showMarks, to, validDates]
   )
 
-  const run = useCallback(() => runNamed(file), [file, runNamed])
-
-  // -- the automatic run ----------------------------------------------------
-  //
-  // **Three things start a run on their own: choosing a strategy, changing the
-  // instrument, changing the interval.** Those are the three that change what a
-  // run is *of*, so the report on screen would otherwise describe something the
-  // chart is no longer showing, which is the one failure here a trader cannot
-  // see: the figures are real, they are just about a different instrument.
-  //
-  // **Nothing else does, and that is deliberate.** A date box and an input box
-  // are edits somebody makes several of before they mean any of them, and
-  // re-running per keystroke would freeze the workspace answering questions
-  // nobody asked, over a range half-typed. Those changes wait for the button.
-  //
-  // `runNamed` is rebuilt whenever a date or an input changes, so it cannot be a
-  // dependency here: listing it would make every keystroke a trigger and undo
-  // the paragraph above. It is read through a ref that is kept current by the
-  // effect above this one, which runs first because effects run in the order
-  // they are declared.
-  const latestRun = useRef(runNamed)
+  // The OpenScript editor's Apply action is also an explicit run request.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the editor request and chart readiness trigger a run
   useEffect(() => {
-    latestRun.current = runNamed
-  }, [runNamed])
-
-  // One string for the three things, so a chart poll that answered the same
-  // instrument does not count as a change. The separator is a pipe because a
-  // script name, an instrument, an exchange and an interval are each letters,
-  // digits and a few punctuation marks that do not include one, so no two
-  // different triples can spell the same key. `target` is already only rebuilt
-  // when one of them differs, and this is the second guard: a run in flight
-  // that was started for exactly this must not be started again beside itself.
-  const automatic =
-    file && target ? `${file}|${target.symbol}|${target.exchange}|${target.interval}` : ''
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the trigger; runNamed is read through a ref on purpose
-  useEffect(() => {
-    if (!automatic || ranAutomatically.current === automatic) return
-    ranAutomatically.current = automatic
-    void latestRun.current(file)
-  }, [automatic])
+    if (!runFile || !target) return
+    if (runFile !== file) setEdited({})
+    setFile(runFile)
+    void runNamed(runFile)
+    onRan?.()
+  }, [runFile, target])
 
   const summary = outcome?.summary
-  const ready = Boolean(file && target) && !running
+  const ready = Boolean(apiKey && file && target && validDates) && !running
 
   return (
     <PanelShell
       id="trading-backtest-panel"
       label="Backtest"
       storageKey="trading.panel.backtest.width"
-      defaultWidth={400}
+      defaultWidth={480}
       minWidth={320}
     >
       <div className={PANEL_HEADER}>
-        <span className="text-xs font-medium">Backtest</span>
-        <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">
-          {target ? `${target.symbol} ${target.interval}` : 'No chart'}
-        </span>
+        <span className="text-sm font-semibold">Strategy Backtest</span>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
-        <label className="flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wide text-muted-foreground">Strategy</span>
-          <select
-            className="h-8 rounded border border-border bg-background px-2 text-xs"
-            value={file}
-            onChange={(e) => {
-              setFile(e.target.value)
-              // The boxes belong to the script that declared them. Carrying
-              // them across would set one script's input from another's.
-              setEdited({})
-            }}
-            disabled={scripts.length === 0}
-          >
-            {scripts.length === 0 && <option value="">No strategies saved</option>}
-            {scripts.map((one) => (
-              <option key={one.file} value={one.file}>
-                {one.file}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="grid grid-cols-2 gap-2">
-          <label className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">From</span>
-            <input
-              type="date"
-              className="h-8 rounded border border-border bg-background px-2 text-xs"
-              value={from}
-              max={to}
-              onChange={(e) => {
-                setDatesAreTheirs(true)
-                setFrom(e.target.value)
-              }}
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">To</span>
-            <input
-              type="date"
-              className="h-8 rounded border border-border bg-background px-2 text-xs"
-              value={to}
-              min={from}
-              onChange={(e) => {
-                setDatesAreTheirs(true)
-                setTo(e.target.value)
-              }}
-            />
-          </label>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
+        <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">Focused chart</p>
+            <p className="truncate font-mono text-sm font-semibold">{target?.symbol ?? 'No chart'}</p>
+          </div>
+          {target && <span className="shrink-0 rounded bg-background px-2 py-1 font-mono text-xs">{target.exchange} / {target.interval}</span>}
         </div>
 
-        <button
-          type="button"
-          className="h-8 rounded border border-border bg-accent/40 text-xs font-medium hover:bg-accent disabled:opacity-50"
-          onClick={() => void run()}
-          disabled={!ready}
-        >
-          {running ? 'Running' : 'Run backtest'}
-        </button>
+        <form className="flex flex-col gap-3" onSubmit={(event) => {
+          event.preventDefault()
+          if (ready && !inflight.current) void runNamed(file)
+        }}>
+          <fieldset disabled={running} className="flex min-w-0 flex-col gap-3 disabled:opacity-60">
+            <label className="flex flex-col gap-1 text-xs font-medium">
+              Strategy
+              <select
+                className="h-9 rounded-md border border-border bg-background px-2 text-sm"
+                value={file}
+                onChange={(event) => {
+                  setFile(event.target.value)
+                  setEdited({})
+                  setOutcome(null)
+                  setNotice('')
+                  clearMarks()
+                }}
+                disabled={scripts.length === 0}
+              >
+                {scripts.length === 0 && <option value="">No OpenScript strategies saved</option>}
+                {scripts.map((one) => (
+                  <option key={one.file} value={one.file}>{one.file}</option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex min-w-0 flex-col gap-1 text-xs font-medium">
+                From
+                <input
+                  type="date"
+                  className="h-9 min-w-0 rounded-md border border-border bg-background px-2 text-sm"
+                  value={from}
+                  max={to || undefined}
+                  required
+                  onChange={(event) => {
+                    setDatesAreTheirs(true)
+                    setFrom(event.target.value)
+                  }}
+                />
+              </label>
+              <label className="flex min-w-0 flex-col gap-1 text-xs font-medium">
+                To
+                <input
+                  type="date"
+                  className="h-9 min-w-0 rounded-md border border-border bg-background px-2 text-sm"
+                  value={to}
+                  min={from || undefined}
+                  required
+                  onChange={(event) => {
+                    setDatesAreTheirs(true)
+                    setTo(event.target.value)
+                  }}
+                />
+              </label>
+            </div>
+          </fieldset>
+          {running ? (
+            <button
+              type="button"
+              className="h-9 rounded-md border border-destructive/50 bg-destructive/10 text-sm font-semibold text-destructive hover:bg-destructive/20"
+              onClick={(event) => {
+                // React can turn this button back into a submit button during the click.
+                event.preventDefault()
+                cancelRun()
+                setNotice('Backtest stopped.')
+              }}
+            >
+              Stop backtest
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="h-9 rounded-md bg-primary text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              disabled={!ready}
+            >
+              Run backtest
+            </button>
+          )}
+          <div role="status" className="text-xs text-muted-foreground empty:hidden">
+            {phase || notice || (outcome?.ok && !outcome.stopped
+              ? outcome.cached ? 'Backtest complete. Used cached results.' : 'Backtest complete.'
+              : '')}
+          </div>
+          {!validDates && <p className="text-xs text-destructive">Select a valid start and end date.</p>}
+        </form>
 
         {onMarkChart && (
           <div className="flex items-center gap-2 text-[11px]">
@@ -655,6 +594,7 @@ export function BacktestPanel({
                 type="checkbox"
                 className="h-3.5 w-3.5 accent-primary"
                 checked={showMarks}
+                disabled={running}
                 onChange={(event) => toggleMarks(event.target.checked)}
               />
               Show trades on chart
@@ -675,7 +615,11 @@ export function BacktestPanel({
             panel to see, so it sits under the button, above the settings. */}
         {summary && (
           <>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="border-t border-border pt-3">
+              <h3 className="text-sm font-semibold">Trade overview</h3>
+              <p className="mt-1 text-xs text-muted-foreground">{runDates.from} to {runDates.to}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
               <Figure
                 label="Net profit"
                 value={money(summary.netProfit)}
@@ -844,7 +788,7 @@ export function BacktestPanel({
               {outcome.stopped.line}:{outcome.stopped.column} {outcome.stopped.code}
             </span>
             <span className="text-[10px] leading-relaxed text-muted-foreground">
-              The figures below are of the run up to that bar. Correct the script and run it again
+              The figures are of the run up to that bar. Correct the script and run it again
               to test the whole range.
             </span>
           </div>
@@ -864,7 +808,7 @@ export function BacktestPanel({
           <div className="flex flex-col gap-1 rounded border border-border p-2">
             <div className="flex items-baseline gap-1.5">
               <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                Position now
+                Open at end of backtest
               </span>
               <span
                 className={cn(

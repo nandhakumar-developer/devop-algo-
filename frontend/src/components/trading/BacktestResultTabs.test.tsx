@@ -67,6 +67,29 @@ describe('BacktestResultTabs', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Trades' }))
     expect(screen.getByText('This run took no trades.')).toBeInTheDocument()
   })
+
+  it('pages through trades and shows their fill times in the instrument zone', async () => {
+    const trades = Array.from({ length: 26 }, (_, index) => ({
+      index,
+      side: 'long',
+      units: 100,
+      openedAt: Date.UTC(2025, 9, 2, 4),
+      closedAt: Date.UTC(2025, 9, 2, 4, 5),
+      entryPrice: 5600,
+      exitPrice: 5620,
+      netProfit: 2000,
+    }))
+    render(<BacktestResultTabs outcome={outcome({ trades })} money={money} />)
+    await userEvent.click(screen.getByRole('tab', { name: 'Trades (26)' }))
+    expect(screen.getAllByRole('row')).toHaveLength(26)
+    expect(screen.getByText('1-25 of 26')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getByText(/09:30/)).toBeInTheDocument()
+    expect(screen.getByText(/09:35/)).toBeInTheDocument()
+    expect(screen.getByText('100 units')).toBeInTheDocument()
+  })
 })
 
 describe('the line over each curve', () => {

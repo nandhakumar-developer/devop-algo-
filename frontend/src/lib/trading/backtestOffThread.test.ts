@@ -1,13 +1,3 @@
-/**
- * Which thread a run happens on, and what happens when that choice fails.
- *
- * The engine answers the same thing either way, so none of this is about
- * results. It is about the two ways the choice can be wrong: a run that is done
- * twice because a refusal was mistaken for a worker that would not start, and a
- * run that never happens because a worker that would not start was mistaken for
- * a refusal.
- */
-
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const post = vi.fn()
@@ -37,7 +27,7 @@ vi.mock('./instrumentFacts', () => ({
   factsFor: (...args: unknown[]) => factsFor(...args),
 }))
 
-const { runBacktest } = await import('./backtestRun')
+const { clearBacktestCache, runBacktest } = await import('./backtestRun')
 
 /** What the facts route answers, frozen as the helper caches it. */
 const FACTS = Object.freeze({
@@ -82,6 +72,7 @@ function aReport(netProfit = 10) {
 }
 
 beforeEach(() => {
+  clearBacktestCache()
   vi.clearAllMocks()
   workersAvailable.mockReturnValue(true)
   factsFor.mockResolvedValue(undefined)
@@ -114,33 +105,19 @@ describe('choosing the thread', () => {
     expect(backtest).not.toHaveBeenCalled()
   })
 
-  it('runs on the page where the environment has no worker', async () => {
-    // A browser without them, or a test environment. The answer is the same and
-    // only the page is slower, so a backtest must still happen.
+  it('reports unavailable workers without running the engine on the page', async () => {
     workersAvailable.mockReturnValue(false)
-    backtest.mockReturnValue({ ok: true, record: { report: aReport(7) } })
-
     const out = await runBacktest(aRequest())
-
-    expect(out.ok).toBe(true)
-    expect(out.summary?.netProfit).toBe(7)
+    expect(out.problem).toMatch(/requires Web Worker/)
     expect(runOnWorker).not.toHaveBeenCalled()
-    expect(backtest).toHaveBeenCalledTimes(1)
+    expect(backtest).not.toHaveBeenCalled()
   })
 
-  it('falls back to the page when the worker will not start', async () => {
-    // THE ONE THAT KEEPS THE FEATURE WORKING. A policy that refuses the file,
-    // a browser that will not build it. Reporting this to the trader as a
-    // failed backtest would mean the panel stopped working over how the run was
-    // scheduled, which is not a thing they can act on.
-    runOnWorker.mockRejectedValue(new Error('refused by policy'))
-    backtest.mockReturnValue({ ok: true, record: { report: aReport(5) } })
-
+  it('reports worker failure without freezing the page with an inline retry', async () => {
+    runOnWorker.mockRejectedValue(new Error('the run did not finish in time'))
     const out = await runBacktest(aRequest())
-
-    expect(out.ok).toBe(true)
-    expect(out.summary?.netProfit).toBe(5)
-    expect(backtest).toHaveBeenCalledTimes(1)
+    expect(out.problem).toContain('the run did not finish in time')
+    expect(backtest).not.toHaveBeenCalled()
   })
 })
 
@@ -163,18 +140,7 @@ describe('a refusal is an answer, not a failure to start', () => {
     expect(backtest).not.toHaveBeenCalled()
   })
 
-  it('reports a refusal from the page path the same way', async () => {
-    workersAvailable.mockReturnValue(false)
-    backtest.mockReturnValue({
-      ok: false,
-      diagnostic: { code: 'OS6023', message: 'two cost models at once' },
-    })
 
-    const out = await runBacktest(aRequest())
-
-    expect(out.ok).toBe(false)
-    expect(out.problem).toContain('OS6023')
-  })
 })
 
 describe('a run nobody is waiting for', () => {
@@ -257,39 +223,5 @@ describe('what is handed across', () => {
       })
     )
     expect(() => structuredClone(sent)).not.toThrow()
-  })
-})
-
-describe('both threads state the same instrument', () => {
-  it('hands the engine on the page exactly what it would have sent the worker', async () => {
-    // THE DRIFT. The two paths were two copies of the engine call, and neither
-    // stated the instrument. One call now serves both, and this holds it there:
-    // a fact added on one side and not the other is a report that depends on
-    // which thread happened to run it.
-    factsFor.mockResolvedValue(FACTS)
-    runOnWorker.mockResolvedValue({ ok: true, ranMs: 1, report: aReport(), stopped: null })
-    await runBacktest(aRequest({ interval: '5m' }))
-    const sent = runOnWorker.mock.calls[0][0] as { instrument: unknown }
-
-    workersAvailable.mockReturnValue(false)
-    backtest.mockReturnValue({ ok: true, record: { report: aReport(), diagnostics: [] } })
-    await runBacktest(aRequest({ interval: '5m' }))
-
-    expect(backtest.mock.calls[0][3]).toEqual({ instrument: sent.instrument })
-    expect(sent.instrument).toEqual(
-      expect.objectContaining({ interval: '5m', timezone: 'Asia/Kolkata' })
-    )
-  })
-
-  it('falls back to the page with the same facts when the worker will not start', async () => {
-    factsFor.mockResolvedValue(FACTS)
-    runOnWorker.mockRejectedValue(new Error('refused by policy'))
-    backtest.mockReturnValue({ ok: true, record: { report: aReport(), diagnostics: [] } })
-
-    await runBacktest(aRequest({ interval: '5m' }))
-
-    const sent = runOnWorker.mock.calls[0][0] as { instrument: unknown }
-    expect(sent.instrument).toEqual(expect.objectContaining({ interval: '5m', hasVolume: true }))
-    expect(backtest.mock.calls[0][3]).toEqual({ instrument: sent.instrument })
   })
 })

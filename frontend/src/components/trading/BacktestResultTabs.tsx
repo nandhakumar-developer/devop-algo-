@@ -22,6 +22,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'trades', label: 'Trades' },
 ]
 
+const TRADES_PER_PAGE = 25
 const TAB_KEY = 'trading.panel.backtest.tab'
 
 function storedTab(): Tab {
@@ -49,6 +50,7 @@ interface Props {
 
 export function BacktestResultTabs({ outcome, money }: Props) {
   const [tab, setTab] = useState<Tab>(storedTab)
+  const [tradePage, setTradePage] = useState(0)
   const points = (outcome.equity ?? []) as readonly CurvePoint[]
   const trades = outcome.trades ?? []
   const currency = outcome.contract?.currency ?? 'INR'
@@ -65,36 +67,65 @@ export function BacktestResultTabs({ outcome, money }: Props) {
       trades.length === 0 ? (
         <Empty>This run took no trades.</Empty>
       ) : (
-        <div className="max-h-60 overflow-y-auto rounded border border-border">
-          <table className="w-full text-[10px]">
-            <thead className="sticky top-0 bg-muted/60 text-muted-foreground">
-              <tr>
-                <th className="px-1.5 py-1 text-left font-normal">Side</th>
-                <th className="px-1.5 py-1 text-right font-normal">Entry</th>
-                <th className="px-1.5 py-1 text-right font-normal">Exit</th>
-                <th className="px-1.5 py-1 text-right font-normal">Net</th>
-              </tr>
-            </thead>
-            <tbody className="font-mono tabular-nums">
-              {trades.map((t) => (
-                <tr key={String(t.index)} className="border-t border-border">
-                  <td className="px-1.5 py-1">{String(t.side)}</td>
-                  <td className="px-1.5 py-1 text-right">{money(t.entryPrice)}</td>
-                  <td className="px-1.5 py-1 text-right">
-                    {t.isOpen ? 'open' : money(t.exitPrice)}
-                  </td>
-                  <td
-                    className={cn(
-                      'px-1.5 py-1 text-right',
-                      Number(t.netProfit) >= 0 ? 'text-emerald-500' : 'text-destructive'
-                    )}
-                  >
-                    {money(t.netProfit)}
-                  </td>
+        <div className="overflow-hidden rounded-lg border border-border">
+          <div className="max-h-80 overflow-auto">
+            <table aria-label="Backtest trades" className="w-full text-xs">
+              <thead className="sticky top-0 bg-muted text-muted-foreground">
+                <tr>
+                  <th scope="col" className="px-2 py-2 text-left font-medium">Trade</th>
+                  <th scope="col" className="px-2 py-2 text-right font-medium">Entry</th>
+                  <th scope="col" className="px-2 py-2 text-right font-medium">Exit</th>
+                  <th scope="col" className="px-2 py-2 text-right font-medium">Net P&amp;L</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="tabular-nums">
+                {trades.slice(tradePage * TRADES_PER_PAGE, (tradePage + 1) * TRADES_PER_PAGE).map((trade) => (
+                  <tr key={String(trade.index)} className="border-t border-border align-top even:bg-muted/20">
+                    <td className="px-2 py-2">
+                      <span className="capitalize">{String(trade.side)}</span>
+                      {typeof trade.units === 'number' && (
+                        <span className="block text-[10px] text-muted-foreground">{trade.units} units</span>
+                      )}
+                    </td>
+                    <td className="px-2 py-2 text-right">
+                      {money(trade.entryPrice)}
+                      {typeof trade.openedAt === 'number' && Number.isFinite(trade.openedAt) && (
+                        <span className="block text-[10px] text-muted-foreground">{momentText(trade.openedAt / 1000, timeZone)}</span>
+                      )}
+                    </td>
+                    <td className="px-2 py-2 text-right">
+                      {trade.isOpen ? 'open' : money(trade.exitPrice)}
+                      {typeof trade.closedAt === 'number' && Number.isFinite(trade.closedAt) && (
+                        <span className="block text-[10px] text-muted-foreground">{momentText(trade.closedAt / 1000, timeZone)}</span>
+                      )}
+                    </td>
+                    <td className={cn(
+                      'whitespace-nowrap px-2 py-2 text-right font-medium',
+                      Number(trade.netProfit) >= 0 ? 'text-emerald-500' : 'text-destructive'
+                    )}>
+                      {money(trade.netProfit)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {trades.length > TRADES_PER_PAGE && (
+            <div className="flex items-center justify-between gap-2 border-t border-border p-2 text-xs">
+              <button type="button" className="rounded px-2 py-1 hover:bg-muted disabled:opacity-40"
+                disabled={tradePage === 0} onClick={() => setTradePage((page) => page - 1)}>
+                Previous
+              </button>
+              <span className="tabular-nums text-muted-foreground">
+                {tradePage * TRADES_PER_PAGE + 1}-{Math.min((tradePage + 1) * TRADES_PER_PAGE, trades.length)} of {trades.length}
+              </span>
+              <button type="button" className="rounded px-2 py-1 hover:bg-muted disabled:opacity-40"
+                disabled={(tradePage + 1) * TRADES_PER_PAGE >= trades.length}
+                onClick={() => setTradePage((page) => page + 1)}>
+                Next
+              </button>
+            </div>
+          )}
         </div>
       )
   } else if (seriesFrom(points)[tab].length < 2) {

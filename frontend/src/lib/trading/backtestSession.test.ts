@@ -8,8 +8,7 @@
  * accepts whatever it is given and cannot show that. So only the network is
  * replaced here: the history, the instrument facts route and the `/symbol`
  * fallback. The script is compiled by `compileSource`, facts are parsed by the
- * real helper, and the run goes through `runBacktest` on this thread, the path
- * that shares its engine call with the worker.
+ * real helper, and the run goes through `runBacktest` and its actual worker engine.
  *
  * The session and zone below are a fixture for what the facts route answers,
  * not a statement of any exchange's hours. The route reads those from the
@@ -24,14 +23,13 @@ vi.mock('@/api/client', () => ({
   fetchCSRFToken: async () => '',
 }))
 
-// The run happens on this thread. The worker takes the same call, which the
-// off-thread tests hold to stating the same facts.
-vi.mock('./backtestWorker', () => ({
-  runOnWorker: () => Promise.reject(new Error('no worker here')),
-  workersAvailable: () => false,
+// Call the same simulation handler the browser worker calls.
+vi.mock('./backtestWorker', async () => ({
+  runOnWorker: (await import('./backtestFold')).foldBacktest,
+  workersAvailable: () => true,
 }))
 
-const { runBacktest } = await import('./backtestRun')
+const { clearBacktestCache, runBacktest } = await import('./backtestRun')
 const { clearInstrumentFacts } = await import('./instrumentFacts')
 
 /** Enters on the first bar of a session once a daily bar has closed, flat by the last. */
@@ -169,6 +167,7 @@ function request(source: string, interval = '30m') {
 }
 
 beforeEach(() => {
+  clearBacktestCache()
   vi.clearAllMocks()
   clearInstrumentFacts()
 })

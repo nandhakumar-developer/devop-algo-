@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BacktestOutcome } from '@/lib/trading/backtestRun'
-import { act, cleanup, render, screen } from '@/test/test-utils'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@/test/test-utils'
 
 const runBacktest = vi.fn()
 vi.mock('@/lib/trading/backtestRun', () => ({
@@ -74,13 +74,14 @@ function stoppedRun(extra: Partial<BacktestOutcome> = {}): BacktestOutcome {
   }
 }
 
-function openPanel() {
-  render(
-    <BacktestPanel
-      apiKey="key"
-      getChartContext={() => ({ symbol: 'AAA', exchange: 'XX', interval: '30m' })}
-    />
-  )
+async function startBacktest() {
+  const button = await screen.findByRole('button', { name: 'Run backtest' })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
+}
+
+function openPanel(getChartContext = () => ({ symbol: 'AAA', exchange: 'XX', interval: '30m' })) {
+  render(<BacktestPanel apiKey="key" getChartContext={getChartContext} />)
 }
 
 describe('a run the script stopped part way', () => {
@@ -91,6 +92,7 @@ describe('a run the script stopped part way', () => {
     runBacktest.mockResolvedValue(stoppedRun())
 
     openPanel()
+    await startBacktest()
 
     const heading = await screen.findByText(/This run stopped on bar 18 of 85/)
     // The bar's own time, in the zone the run read its clock in.
@@ -114,11 +116,13 @@ describe('a run with no trading hours', () => {
       stoppedRun({ stopped: undefined, instrument: { interval: '30m' } })
     )
     openPanel()
+    await startBacktest()
     expect(await screen.findByText(/No trading hours were available/)).toBeInTheDocument()
     cleanup()
 
     runBacktest.mockResolvedValue(stoppedRun({ stopped: undefined }))
     openPanel()
+    await startBacktest()
     await screen.findByText(/85 bars/)
     expect(screen.queryByText(/No trading hours were available/)).not.toBeInTheDocument()
     expect(screen.queryByText(/This run stopped/)).not.toBeInTheDocument()
@@ -149,9 +153,10 @@ describe('the marks a run puts on the chart', () => {
     runBacktest.mockResolvedValue(markedRun())
     const onMarkChart = vi.fn(() => true)
     openWithMarks(onMarkChart)
+    await startBacktest()
 
     const clear = await screen.findByRole('button', { name: /Clear marks/ })
-    const [marks, owner] = onMarkChart.mock.calls[0] as unknown as [unknown[], { file: string }]
+    const [marks, owner] = onMarkChart.mock.calls.find(([, owner]) => owner) as unknown as [unknown[], { file: string }]
     expect(marks.length).toBeGreaterThan(0)
     expect(owner.file).toBe('probe.oscript')
 
@@ -164,9 +169,10 @@ describe('the marks a run puts on the chart', () => {
     runBacktest.mockResolvedValue(markedRun())
     const onMarkChart = vi.fn(() => true)
     openWithMarks(onMarkChart)
+    await startBacktest()
     await screen.findByRole('button', { name: /Clear marks/ })
 
-    const [, owner] = onMarkChart.mock.calls[0] as unknown as [unknown[], { onCleared(): void }]
+    const [, owner] = onMarkChart.mock.calls.find(([, owner]) => owner) as unknown as [unknown[], { onCleared(): void }]
     await act(async () => owner.onCleared())
     expect(screen.queryByText(/fills marked on the chart/)).toBeNull()
   })
@@ -174,6 +180,7 @@ describe('the marks a run puts on the chart', () => {
   it('shows the count on the button beside Run backtest', async () => {
     runBacktest.mockResolvedValue(markedRun())
     openWithMarks(vi.fn(() => true))
+    await startBacktest()
     expect(await screen.findByRole('button', { name: 'Clear marks (1)' })).toBeInTheDocument()
   })
 
@@ -181,6 +188,7 @@ describe('the marks a run puts on the chart', () => {
     runBacktest.mockResolvedValue(markedRun())
     const onMarkChart = vi.fn(() => true)
     const first = openWithMarks(onMarkChart)
+    await startBacktest()
     await screen.findByRole('button', { name: /Clear marks/ })
 
     const toggle = screen.getByRole('checkbox', { name: 'Show trades on chart' })
@@ -189,9 +197,10 @@ describe('the marks a run puts on the chart', () => {
     expect(screen.queryByRole('button', { name: /Clear marks/ })).toBeNull()
     first.unmount()
 
-    // The next panel, and its automatic run, keep the chart clean.
+    // The next run keeps the chart clean.
     onMarkChart.mockClear()
     openWithMarks(onMarkChart)
+    await startBacktest()
     expect(await screen.findByRole('checkbox', { name: 'Show trades on chart' })).not.toBeChecked()
     await screen.findByText(/bars, /)
     expect(onMarkChart.mock.calls.every(([marks]) => (marks as unknown[]).length === 0)).toBe(true)
@@ -202,6 +211,7 @@ describe('the marks a run puts on the chart', () => {
     runBacktest.mockResolvedValue(markedRun())
     const onMarkChart = vi.fn(() => true)
     openWithMarks(onMarkChart)
+    await startBacktest()
     await screen.findByText(/bars, /)
     const runs = runBacktest.mock.calls.length
 
@@ -216,9 +226,38 @@ describe('the marks a run puts on the chart', () => {
     runBacktest.mockResolvedValue(markedRun())
     const onMarkChart = vi.fn(() => true)
     const view = openWithMarks(onMarkChart)
+    await startBacktest()
     await screen.findByRole('button', { name: /Clear marks/ })
 
     view.unmount()
     expect(onMarkChart).toHaveBeenLastCalledWith([])
   })
+})
+
+it('uses the chosen dates and focused MCX chart, and can stop and retry', async () => {
+  runBacktest.mockClear()
+  let finishStoppedRun!: (outcome: BacktestOutcome) => void
+  runBacktest.mockImplementationOnce(() => new Promise((resolve) => { finishStoppedRun = resolve }))
+  runBacktest.mockResolvedValueOnce(stoppedRun({ stopped: undefined }))
+  openPanel(() => ({ symbol: 'CRUDEOIL', exchange: 'MCX', interval: '5m' }))
+  await screen.findByRole('option', { name: 'probe.oscript' })
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2025-10-01' } })
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2025-10-15' } })
+  expect(runBacktest).not.toHaveBeenCalled()
+
+  await startBacktest()
+  await waitFor(() => expect(runBacktest).toHaveBeenCalledWith(expect.objectContaining({
+    file: 'probe.oscript', symbol: 'CRUDEOIL', exchange: 'MCX', interval: '5m',
+    startDate: '2025-10-01', endDate: '2025-10-15',
+  })))
+  fireEvent.click(screen.getByRole('button', { name: 'Stop backtest' }))
+  expect(runBacktest.mock.calls[0][0].signal.aborted).toBe(true)
+  expect(screen.getByRole('status')).toHaveTextContent('Backtest stopped.')
+  expect(runBacktest).toHaveBeenCalledTimes(1)
+
+  await startBacktest()
+  expect(await screen.findByRole('heading', { name: 'Trade overview' })).toBeInTheDocument()
+  expect(screen.getByText('2025-10-01 to 2025-10-15')).toBeInTheDocument()
+  await act(async () => finishStoppedRun({ ok: false, problem: 'Stale result' }))
+  expect(screen.queryByText('Stale result')).not.toBeInTheDocument()
 })

@@ -1746,12 +1746,6 @@ function TradingWorkspace({ account }: { account: string | null }) {
                 getChartContext={readChartContext}
                 apiKey={apiKey}
                 getCompletedCandles={() => panelTarget()?.completedAssistantCandles() ?? []}
-                onBacktest={(file) => {
-                  if (!panelTarget()) return false
-                  setBacktestFile(file)
-                  setPanel('backtest')
-                  return true
-                }}
                 onChartCommand={applyChartCommands}
                 onCaptureChart={captureChart}
               />
