@@ -539,7 +539,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
       // written whatever it says so a half finished thought is never lost.
       const compiled = await compileSource(open, source)
       setResult(compiled)
-      await saveScript(open, source)
+      await saveScript(open, source, compiled)
       setSaved(source)
       setMovedUnder(false)
       await refresh()
@@ -580,14 +580,16 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
   }, [open, busy, refresh])
 
   const create = useCallback(async () => {
-    if (nameProblem(newName) !== null) return
+    setNameTouched(true)
+    if (busy || nameProblem(newName) !== null) return
     const file = fileNameFor(newName)
     setNaming(false)
     setNewName('')
     setBusy(true)
     try {
       const starter = starterFor(newName, newKind)
-      await saveScript(file, starter)
+      const compiled = await compileSource(file, starter)
+      await saveScript(file, starter, compiled)
       // A draft left under this name by a script deleted from another tab is
       // not about this one, and must not be restored over its starter later.
       dropDraft(file)
@@ -597,7 +599,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
       setSource(starter)
       setSaved(starter)
       setRecents(noteOpened(file))
-      setResult(await compileSource(file, starter))
+      setResult(compiled)
       await refresh()
     } catch (error) {
       setResult({
@@ -608,7 +610,9 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
     } finally {
       setBusy(false)
     }
-  }, [newName, newKind, refresh])
+  }, [busy, newName, newKind, refresh])
+
+  const save = naming ? create : store
 
   /**
    * Throws the unsaved edit away and puts the saved text back.
@@ -746,7 +750,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
-        void store()
+        void save()
         return
       }
       if (event.key === 'Escape') {
@@ -769,7 +773,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
         setTabHint('indent')
       }
     },
-    [store, applyIndent]
+    [save, applyIndent]
   )
 
   return (
@@ -895,8 +899,8 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            onClick={store}
-            disabled={busy || !dirty}
+            onClick={save}
+            disabled={busy || (naming ? nameFault !== null : !dirty)}
             className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 text-[11px] font-medium leading-none text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:translate-y-px disabled:pointer-events-none disabled:opacity-40"
           >
             Save
@@ -957,8 +961,11 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
               setNameTouched(true)
             }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                setNameTouched(true)
+              if (
+                event.key === 'Enter' ||
+                ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's')
+              ) {
+                event.preventDefault()
                 void create()
               }
               if (event.key === 'Escape') setNaming(false)
@@ -998,10 +1005,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
             <button
               type="button"
               className={CHIP}
-              onClick={() => {
-                setNameTouched(true)
-                void create()
-              }}
+              onClick={create}
               // The real fault, not the one the reader has been shown yet: a
               // button that is enabled and does nothing is worse than one that
               // is disabled with a reason beside it.

@@ -11,8 +11,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { forgetDraftsInPage } from '@/lib/trading/openscriptDrafts'
-import { starterFor } from '@/lib/trading/openscriptFiles'
-import { act, render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { saveScript, starterFor } from '@/lib/trading/openscriptFiles'
+import { act, fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { KIND_HINT, ScriptPanel } from './ScriptPanel'
 
 /** The server's copy of every script, which the faked routes read and write. */
@@ -71,6 +71,41 @@ function overlayOf(area: HTMLTextAreaElement): string {
 }
 
 describe('the new script form', () => {
+  it('saves the selected strategy while a study is open and keeps its kind after reopening', async () => {
+    const user = userEvent.setup()
+    const view = render(panel(B))
+    const study = await editorFor(B)
+    view.rerender(panel(null))
+    fireEvent.change(study, { target: { value: `${study.value}// study draft` } })
+    await user.click(screen.getByRole('button', { name: 'Script actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'New script' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'entry-test' } })
+    await user.click(screen.getByRole('button', { name: 'strategy' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    const file = 'entry-test.oscript'
+    const area = await editorFor(file)
+    await waitFor(() => expect(area.value).toContain('strategy("Entry test"'))
+    expect(server.files.get(B)).toBe(SOURCE_B)
+    expect(saveScript).toHaveBeenLastCalledWith(
+      file,
+      area.value,
+      expect.objectContaining({ kind: 'strategy', ok: true, program: expect.any(String) })
+    )
+
+    fireEvent.change(area, { target: { value: `${area.value}// strategy edit` } })
+    const save = screen.getByRole('button', { name: 'Save' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+    await waitFor(() => expect(server.files.get(file)).toContain('// strategy edit'))
+    view.unmount()
+
+    render(panel(file))
+    const reopened = await editorFor(file)
+    await waitFor(() => expect(reopened.value).toBe(server.files.get(file)))
+    expect(await within(screen.getByTitle(file)).findByText('strategy')).toBeInTheDocument()
+  })
+
   it('says a strategy can be backtested, since it can', async () => {
     server.files.clear()
     const user = userEvent.setup()
