@@ -537,6 +537,12 @@ def react_strategy_new():
     return serve_react_app()
 
 
+@react_bp.route("/custom-strategy-parameters", strict_slashes=False)
+@react_bp.route("/custom-stop-strategy-parameters", strict_slashes=False)
+def react_strategy_parameters():
+    return serve_react_app()
+
+
 @react_bp.route("/strategy/<int:strategy_id>", strict_slashes=False)
 def react_strategy_detail(strategy_id):
     return serve_react_app()

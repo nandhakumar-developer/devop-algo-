@@ -49,6 +49,8 @@ export const navItems: NavItem[] = [
   { href: '/trading', label: 'Trading', icon: CandlestickChart, collapseBelow: 'lg' },
   { href: '/platforms', label: 'Platforms', icon: Layers, collapseBelow: 'xl' },
   { href: '/strategy', label: 'Strategies', icon: Boxes, collapseBelow: 'xl' },
+  { href: '/custom-strategy-parameters', label: 'Custom Strategy Parameters', icon: Settings, collapseBelow: 'xl' },
+  { href: '/custom-stop-strategy-parameters', label: 'Custom Stop Strategy Parameters', icon: Gauge, collapseBelow: 'xl' },
   { href: '/logs', label: 'Logs', icon: FileBarChart, collapseBelow: 'xl' },
   { href: '/tools', label: 'Tools', icon: Wrench, collapseBelow: 'xl' },
 ]

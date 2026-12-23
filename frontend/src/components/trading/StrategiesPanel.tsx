@@ -54,6 +54,8 @@ import { deploymentsOf, matches } from '@/lib/trading/deployments'
 import { compileSource, kindOf, listScripts, readScript } from '@/lib/trading/openscriptFiles'
 import { type PositionSummary, summaryOf } from '@/lib/trading/strategyPosition'
 import { quantityNote, quantityOf } from '@/lib/trading/strategyQuantity'
+import { DeployParameters } from '@/components/strategy-parameters/DeployParameters'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { ConfirmStop } from './ConfirmStop'
@@ -264,7 +266,6 @@ function DeploymentForm({
       />
 
       {sizeNote && <p className="text-[10px] leading-relaxed text-muted-foreground">{sizeNote}</p>}
-
       <p className="text-[10px] leading-relaxed text-muted-foreground">
         The instrument and the interval are part of what this deployment is. Changing either one
         makes a second deployment rather than moving this one, so the strategy you are already
@@ -617,62 +618,88 @@ export function StrategiesPanel({ getChartContext }: Props) {
         <span className="shrink-0 text-[11px] text-muted-foreground">{running.length} running</span>
       </div>
 
-      <div className="flex items-center gap-1.5 border-b border-border px-2 py-1.5">
-        <button
-          type="button"
-          className="h-7 rounded border border-border bg-accent/40 px-2 text-[11px] hover:bg-accent disabled:opacity-50"
-          disabled={strategies.length === 0}
-          title={
-            strategies.length === 0
-              ? 'Save a strategy first. A study plots and places no orders.'
-              : 'Run a strategy on an instrument'
-          }
-          onClick={() => (editing === NEW ? setEditing(null) : openEditor(NEW, strategies[0]))}
-        >
-          {editing === NEW ? 'Cancel' : 'Deploy a strategy'}
-        </button>
-        <span className="text-[10px] text-muted-foreground">
-          {deployments.length === 1 ? '1 deployment' : `${deployments.length} deployments`}
-        </span>
-      </div>
-
-      {editing === NEW && draft && (
-        <div className="flex flex-col gap-1.5 border-b border-border bg-muted/40 p-2">
-          <label className="text-[10px] font-medium text-muted-foreground" htmlFor="deploy-script">
-            Strategy
-          </label>
-          <select
-            id="deploy-script"
-            className="h-7 rounded border border-border bg-background px-1.5 text-[11px]"
-            value={draft.file}
-            onChange={(e) => openEditor(NEW, e.target.value)}
-          >
-            {strategies.map((one) => (
-              <option key={one} value={one}>
-                {one}
-              </option>
-            ))}
-          </select>
-          <DeploymentForm
-            draft={draft}
-            setDraft={setDraft}
-            declarations={declarations}
-            typed={typed}
-            setTyped={setTyped}
-            sizeNote={sizeNote}
-            onSave={() =>
-              void act(NEW, async () => {
-                await saveSettings({ ...draft, inputs: settingsFromForm(declarations, typed) })
-                setEditing(null)
-              })
-            }
-            onCancel={() => setEditing(null)}
-            onRemove={null}
-            busy={busy === NEW}
-            saveLabel="Deploy"
+      <Tabs defaultValue="normal" className="gap-0">
+        <TabsList aria-label="Deployment type" className="mx-2 my-1 grid h-7 w-auto grid-cols-2">
+          <TabsTrigger value="normal" className="text-xs">
+            Normal Strategy
+          </TabsTrigger>
+          <TabsTrigger value="template" className="text-xs">
+            Custom Template
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="template">
+          <DeployParameters
+            strategies={strategies}
+            chart={getChartContext()}
+            deploy={async (deployment) => {
+              await saveSettings(deployment)
+              await refresh()
+              setRevision((n) => n + 1)
+            }}
           />
-        </div>
-      )}
+        </TabsContent>
+        <TabsContent value="normal">
+          <div className="flex items-center gap-1.5 border-b border-border px-2 py-1.5">
+            <button
+              type="button"
+              className="h-7 rounded border border-border bg-accent/40 px-2 text-[11px] hover:bg-accent disabled:opacity-50"
+              disabled={strategies.length === 0}
+              title={
+                strategies.length === 0
+                  ? 'Save a strategy first. A study plots and places no orders.'
+                  : 'Run a strategy on an instrument'
+              }
+              onClick={() => (editing === NEW ? setEditing(null) : openEditor(NEW, strategies[0]))}
+            >
+              {editing === NEW ? 'Cancel' : 'Deploy a strategy'}
+            </button>
+            <span className="text-[10px] text-muted-foreground">
+              {deployments.length === 1 ? '1 deployment' : `${deployments.length} deployments`}
+            </span>
+          </div>
+
+          {editing === NEW && draft && (
+            <div className="flex flex-col gap-1.5 border-b border-border bg-muted/40 p-2">
+              <label
+                className="text-[10px] font-medium text-muted-foreground"
+                htmlFor="deploy-script"
+              >
+                Strategy
+              </label>
+              <select
+                id="deploy-script"
+                className="h-7 rounded border border-border bg-background px-1.5 text-[11px]"
+                value={draft.file}
+                onChange={(e) => openEditor(NEW, e.target.value)}
+              >
+                {strategies.map((one) => (
+                  <option key={one} value={one}>
+                    {one}
+                  </option>
+                ))}
+              </select>
+              <DeploymentForm
+                draft={draft}
+                setDraft={setDraft}
+                declarations={declarations}
+                typed={typed}
+                setTyped={setTyped}
+                sizeNote={sizeNote}
+                onSave={() =>
+                  void act(NEW, async () => {
+                    await saveSettings({ ...draft, inputs: settingsFromForm(declarations, typed) })
+                    setEditing(null)
+                  })
+                }
+                onCancel={() => setEditing(null)}
+                onRemove={null}
+                busy={busy === NEW}
+                saveLabel="Deploy"
+              />
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
         {unreachable && (
