@@ -1031,6 +1031,8 @@ def _routing_session(modes, holding=0.0):
     session.product = "MIS"
     session.stopping = False
     session._orders = {}
+    session._requested_by_order = {}
+    session._filled_by_order = {}
     session._open = set()
     session._destination = None
     session.ledger = types.SimpleNamespace(size=lambda: holding)

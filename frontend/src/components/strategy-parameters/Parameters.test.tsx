@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { webClient } from '@/api/client'
+import { useThemeStore } from '@/stores/themeStore'
 import { DeployParameters, templateInputs } from './DeployParameters'
 import { newStrategy, type Template } from './model'
 import ParameterPage from './ParameterPage'
@@ -12,9 +13,14 @@ vi.mock('@/lib/trading/openscriptFiles', () => ({
   listScripts: async () => [{ file: 'apex.oscript' }],
   readScript: async () => 'strategy',
   kindOf: async () => 'strategy',
-  compileSource: async () => ({ ok: true, program: JSON.stringify(program) }),
+  compileSource: async (file: string) => ({
+    ok: true,
+    program: JSON.stringify(file === 'buysell_template.oscript' ? managedProgram : program),
+  }),
 }))
-vi.mock('@/lib/trading/instrumentFacts', () => ({ factsFor: async () => ({ lotSize: 2 }) }))
+vi.mock('@/lib/trading/instrumentFacts', () => ({
+  factsFor: async (symbol: string) => ({ lotSize: symbol === 'SBIN' ? 1 : 2, tickSize: 0.05 }),
+}))
 vi.mock('@/components/trading/InstrumentPicker', () => ({
   InstrumentPicker: ({ symbol }: { symbol: string }) => (
     <output aria-label="Symbol">{symbol}</output>
@@ -24,6 +30,14 @@ vi.mock('@/components/trading/InstrumentPicker', () => ({
 const program = {
   meta: { strategy: { qty: { input: 'size' }, qtyType: 'units' } },
   inputs: [{ key: 'size', kind: 'number', default: 1, min: 1, max: 10 }],
+}
+const managedProgram = {
+  meta: { strategy: { qty: { input: 'tradeQty' }, qtyType: 'units' } },
+  inputs: [
+    { key: 'tradeQty', kind: 'number', default: 3, min: 1, max: 10 },
+    { key: 'externalManaged', kind: 'bool', default: false },
+    { key: 'templateRisk', kind: 'bool', default: false },
+  ],
 }
 const chart = { symbol: 'TEST', exchange: 'NSE', interval: '5m' }
 
@@ -85,8 +99,75 @@ it('saves a nested stop to the open Deploy selector and restores a named strateg
   expect(
     vi
       .mocked(webClient.request)
-      .mock.calls.every(([request]) => request?.url?.startsWith('/api/strategy-parameters/'))
+      .mock.calls.every(
+        ([request]) =>
+          request?.method === 'GET' || request?.url?.startsWith('/api/strategy-parameters/')
+      )
   ).toBe(true)
+})
+
+it.each([
+  { symbol: 'BANKNIFTY', exchange: 'NSE_INDEX', index: true },
+  { symbol: 'SBIN', exchange: 'NSE', index: false },
+])('handles managed deployment from a $exchange:$symbol chart', async (instrument) => {
+  const previous = useThemeStore.getState().appMode
+  useThemeStore.setState({ appMode: 'analyzer' })
+  const deploy = vi.fn().mockResolvedValue(undefined)
+  const target = { ...newStrategy().targets[0], loss: 5 }
+  const row: Template = {
+    id: 'managed',
+    kind: 'strategy',
+    name: 'TEST_3TARGET_3STEP',
+    version: 1,
+    updated_at: '2026-12-23T04:00:00Z',
+    config: {
+      ...newStrategy(),
+      quantity: 3,
+      units: 'Points',
+      entryStrategy: 'buysell_template.oscript',
+      targets: [10, 20, 30].map((profit) => ({ ...target, profit })),
+    },
+  }
+  vi.mocked(webClient.request).mockImplementation(async ({ url }) => ({
+    data: url?.endsWith('/template-capability')
+      ? { available: true }
+      : { data: url?.endsWith('/strategy') ? [row] : [] },
+  }))
+  try {
+    const currentChart = { ...chart, symbol: instrument.symbol, exchange: instrument.exchange }
+    const user = userEvent.setup()
+    render(
+      <DeployParameters
+        strategies={['buysell_template.oscript']}
+        chart={currentChart}
+        deploy={deploy}
+      />
+    )
+    const selector = screen.getByLabelText('Custom Strategy Template')
+    await within(selector).findByRole('option', { name: row.name })
+    await user.selectOptions(selector, 'managed')
+    if (instrument.index) {
+      expect(screen.getByText('Select a tradable instrument. The current chart shows an index.'))
+        .toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+      expect(deploy).not.toHaveBeenCalled()
+      return
+    }
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Deploy' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Deploy' }))
+    await vi.waitFor(() =>
+      expect(deploy).toHaveBeenCalledWith({
+        ...currentChart,
+        product: 'MIS',
+        file: 'buysell_template.oscript',
+        templateId: 'managed',
+        templateVersion: 1,
+        inputs: { tradeQty: 3, externalManaged: true, templateRisk: false },
+      })
+    )
+  } finally {
+    useThemeStore.setState({ appMode: previous })
+  }
 })
 
 it('links a legacy template once, then deploys its quantity over the default script input', async () => {

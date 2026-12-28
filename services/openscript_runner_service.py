@@ -670,6 +670,14 @@ def start_run(
     # and a caller that could supply its own would be a second place a strategy
     # could be sized or tuned from.
     inputs = saved.get("inputs") or {}
+    template = saved.get("template")
+    if template and (
+        _analyzer_mode() != "sandbox"
+        or any(value != saved.get(field) for field, value in (
+            ("symbol", symbol), ("exchange", exchange), ("interval", interval), ("product", product)
+        ))
+    ):
+        return False, "Managed templates must start in Analyzer using the saved instrument and product"
 
     if not (symbol and exchange and interval):
         # Said by the settings rather than here, so a trader reads one sentence
@@ -745,8 +753,11 @@ def start_run(
         # finished in between. Read again now the claim stands (a removal
         # refuses while it does): a run must never start on settings that are
         # already gone.
-        if is_saved_deployment and read_run_config(run_id) is None:
+        latest = read_run_config(run_id) if is_saved_deployment else None
+        if is_saved_deployment and latest is None:
             return False, (f"{where} was removed while it was being started, so it was not started")
+        if is_saved_deployment and (latest or {}).get("template") != template:
+            return False, "The managed template deployment changed while starting"
         return _spawn_claimed(
             script,
             run_id,
@@ -758,6 +769,7 @@ def start_run(
             history_days,
             poll_seconds,
             inputs,
+            **({"template": template} if template else {}),
         )
     finally:
         with PROCESS_LOCK:
@@ -792,6 +804,7 @@ def _spawn_claimed(
     history_days: int,
     poll_seconds: float,
     inputs: dict | None = None,
+    template: dict | None = None,
 ) -> tuple[bool, str]:
     """The slow half of a start, run with this script's id already claimed.
 
@@ -812,7 +825,16 @@ def _spawn_claimed(
     # The calendar's day is the day in its own zone, which is the zone the
     # start time is taken in.
     facts = _instrument_facts_text(symbol, exchange, started.date(), run_id)
+    if template:
+        from services.openscript_template_instrument import template_instrument
+
+        try:
+            facts = json.dumps(template_instrument(template, symbol, exchange, json.loads(facts or "{}")), allow_nan=False)
+        except (TypeError, ValueError, KeyError) as error:
+            return False, str(error)
     mode = _analyzer_mode()
+    if template and mode != "sandbox":
+        return False, "Managed templates can only start in Analyzer mode"
 
     try:
         log_file.parent.mkdir(parents=True, exist_ok=True)
@@ -842,6 +864,7 @@ def _spawn_claimed(
     # settings were cleared is not handed the previous ones by an environment
     # this worker inherited.
     environment["OPENSCRIPT_INPUTS"] = _inputs_as_text(inputs, run_id)
+    environment["OPENSCRIPT_TARGETS"] = json.dumps(template, allow_nan=False) if template else ""
     # The instrument the same way and for the same reason, and written even
     # when nothing could be read, so a run is never handed another run's.
     environment["OPENSCRIPT_INSTRUMENT"] = facts

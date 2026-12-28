@@ -376,6 +376,8 @@ def write_run_config(
     user_id: str | None = None,
     inputs: Any = None,
     deployment: str = "",
+    template_id: str = "",
+    template_version: int | None = None,
 ) -> tuple[bool, str]:
     """Save what one script is run on, replacing whatever was saved before.
 
@@ -436,6 +438,34 @@ def write_run_config(
     settings, wrong = _checked_inputs(inputs)
     if wrong:
         return False, wrong
+    template = None
+    if template_id:
+        from database.settings_db import get_analyze_mode
+        from database.strategy_parameters_db import ParameterTemplate, Session
+        from openscript_host.template_targets import snapshot
+        from services.openscript_instrument_service import get_instrument_facts
+        from services.openscript_template_instrument import template_instrument
+
+        if not get_analyze_mode() or not user_id or not product:
+            return False, "Managed templates require Analyzer mode and a product"
+        with Session() as db:
+            row = db.get(ParameterTemplate, template_id)
+            if not row or row.owner != user_id or row.kind != "strategy":
+                return False, "The selected strategy template is unavailable"
+            if template_version is not None and row.version != template_version:
+                return False, "The strategy template changed. Review its latest configuration before deploying."
+            try:
+                template = snapshot(row.id, row.name, script, row.config)
+            except (TypeError, ValueError, AttributeError) as error:
+                return False, str(error)
+        try:
+            facts = get_instrument_facts(symbol, exchange)
+            template_instrument(template, symbol, exchange, facts)
+        except (TypeError, ValueError, KeyError) as error:
+            return False, str(error)
+        settings["tradeQty"] = template["quantity"]
+        settings["templateRisk"] = False
+        settings["externalManaged"] = True
 
     # The clash check and the write happen in one hold of the write lock. With
     # the check outside it, two creates arriving together (a double clicked
@@ -500,6 +530,10 @@ def write_run_config(
         # same moment is not overwritten by a copy taken before it.
         if stays and held.get("mode") in RUN_MODES:
             entry["mode"] = held["mode"]
+        if template:
+            entry["template"] = template
+        elif stays and held.get("template"):
+            return False, "Managed deployments must keep their validated template snapshot"
 
         stored[key] = entry
         saved, why = _save(stored)

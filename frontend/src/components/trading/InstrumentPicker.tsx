@@ -101,7 +101,7 @@ export function InstrumentPicker({ symbol, exchange, interval, product, onChange
   }
 
   const venues =
-    tradingExchanges.length > 0 ? tradingExchanges : [{ value: exchange, label: exchange }]
+    tradingExchanges.length || !exchange ? tradingExchanges : [{ value: exchange, label: exchange }]
   // An interval the broker does not serve is still shown while it is the one
   // saved: a deployment that already runs on it should not have its own bar
   // silently changed by a list that has not loaded, or by a broker swap.
@@ -183,6 +183,7 @@ export function InstrumentPicker({ symbol, exchange, interval, product, onChange
           })
         }
       >
+        {!exchange && <option value="">Select exchange</option>}
         {venues.map((one) => (
           <option key={one.value} value={one.value}>
             {one.label}

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { RunSettings } from '@/api/openscriptRunner'
+import { webClient } from '@/api/client'
+import { useThemeStore } from '@/stores/themeStore'
 import { InstrumentPicker } from '@/components/trading/InstrumentPicker'
 import { Button } from '@/components/ui/button'
 import {
@@ -105,43 +107,97 @@ function Preview({
 
 export function templateInputs(
   config: Strategy,
-  program: unknown
+  program: unknown,
+  managed = false
 ): NonNullable<RunSettings['inputs']> {
   const error = validate(config)
   if (error) throw new Error(error)
+  if (config.tif !== 'DAY') throw new Error('This deployment supports DAY validity.')
+  if (config.targets.length !== 1 && !managed)
+    throw new Error(
+      'Multiple targets are blocked. The runner can reconcile reported fills, but it has no per-target allocation or exit coordination with the entry script. Sandbox fills each individual order in full.'
+    )
+  const target = config.targets[0]
+  if (!managed && (target.selection !== 'none' || target.stop))
+    throw new Error(
+      'Assigned stop strategies are blocked. This runner does not reconcile independent breakeven, trailing or simulated-stop orders.'
+    )
   if (
-    config.tif !== 'DAY' ||
-    config.targets.length !== 1 ||
-    config.targets.some(
-      (target) => target.loss || target.profit || target.selection !== 'none' || target.stop
-    ) ||
     Object.entries(config.more).some(([key, value]) =>
       key === 'shadow' ? value !== 'none' : Boolean(value)
     )
-  ) {
+  )
+    throw new Error('The selected More settings are unavailable through this runner.')
+  const risk = Boolean(target.loss || target.profit)
+  if (risk && (!target.loss || !target.profit))
     throw new Error(
-      'This runner can apply quantity only. Multiple targets, stop loss, profit targets, stop strategies and More settings require support in the entry script.'
+      'Enter both a positive stop loss and a positive profit target for single-target template exits.'
     )
-  }
+  const modes: Record<string, number> = { Points: 0, Ticks: 1, Percentage: 2 }
+  const mode = modes[config.units]
+  if (risk && !managed && mode === undefined)
+    throw new Error(
+      'Single-target template exits support Points, Ticks and Percentage. INR conversion requires a verified contract multiplier.'
+    )
+  if (risk && config.units === 'Percentage' && target.loss >= 100)
+    throw new Error('The stop-loss percentage must be below 100.')
   const quantity = quantityOf(program)
   if (declaredOf(program)?.qtyType !== 'units')
     throw new Error('The linked strategy must size orders in units to use this template.')
   if (quantity.kind === 'unknown')
     throw new Error('The linked strategy has no readable order quantity.')
+  const declarations = inputsOf(program)
+  const requested: Record<string, number | boolean> = {}
   if (quantity.kind === 'stated') {
     if (quantity.units !== config.quantity) {
       throw new Error(
         `The linked strategy uses a fixed quantity of ${quantity.units}, but this template uses ${config.quantity}. Edit the template quantity or link an existing strategy with a quantity input.`
       )
     }
-    return {}
+  } else {
+    requested[quantity.key] = config.quantity
   }
-  const declarations = inputsOf(program)
-  const inputs = settingsFromForm(declarations, { [quantity.key]: String(config.quantity) })
-  if (inputs[quantity.key] !== config.quantity) {
+  if (managed) {
+    if (
+      config.entryStrategy !== 'buysell_template.oscript' ||
+      quantity.kind !== 'input' ||
+      quantity.key !== 'tradeQty'
+    )
+      throw new Error(
+        'Managed targets require the current buysell_template.oscript quantity and exit inputs.'
+      )
+    if (
+      config.targets.some(
+        (row) => !row.loss || !row.profit || row.selection === 'default' || row.stop?.enabled
+      )
+    )
+      throw new Error(
+        'Each managed target needs a stop loss and profit target. Select a saved stop strategy or None. Volume simulation is unavailable.'
+      )
+    Object.assign(requested, { externalManaged: true, templateRisk: false })
+  } else if (risk) {
+    if (config.entryStrategy !== 'buysell_template.oscript')
+      throw new Error(
+        'Link buysell_template.oscript to apply the single-target stop and profit inputs.'
+      )
+    Object.assign(requested, {
+      templateRisk: true,
+      templateUnits: mode,
+      templateLoss: target.loss,
+      templateProfit: target.profit,
+    })
+  }
+  const inputs = settingsFromForm(
+    declarations,
+    Object.fromEntries(Object.entries(requested).map(([key, value]) => [key, String(value)]))
+  )
+  if (quantity.kind === 'input' && inputs[quantity.key] !== config.quantity) {
     throw new Error(
       'The template quantity is outside the linked script’s allowed input values. Edit the template or change the linked strategy.'
     )
+  }
+  if (Object.entries(requested).some(([key, value]) => inputs[key] !== value)) {
+    throw new Error('The linked program does not accept the requested template exit inputs.')
   }
   return inputs
 }
@@ -152,6 +208,8 @@ type Checked = {
   version: number
   inputs?: NonNullable<RunSettings['inputs']>
   error?: string
+  quantity?: ReturnType<typeof quantityOf>
+  managed?: boolean
 }
 
 export function DeployParameters({
@@ -169,23 +227,50 @@ export function DeployParameters({
   const row = templates.rows.find((template) => template.id === selected)
   const config = row?.config as Strategy | undefined
   const file = config?.entryStrategy
+  const mode = useThemeStore((state) => state.appMode)
+  const [supportsTargets, setSupportsTargets] = useState<boolean | null>(null)
   const [association, setAssociation] = useState('')
   const [relink, setRelink] = useState(false)
   const [review, setReview] = useState(false)
   const [checked, setChecked] = useState<Checked>()
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<{ message: string; error?: boolean }>()
+  const chartIsIndex = chart?.exchange.toUpperCase().endsWith('_INDEX')
   const [instrument, setInstrument] = useState(() => ({
-    symbol: chart?.symbol ?? '',
-    exchange: chart?.exchange ?? '',
+    symbol: chartIsIndex ? '' : (chart?.symbol ?? ''),
+    exchange: chartIsIndex ? '' : (chart?.exchange ?? ''),
     interval: chart?.interval ?? '',
     product: 'MIS',
   }))
   const compatibility =
     checked && row && checked.id === row.id && checked.version === row.version ? checked : undefined
+  const needsTargets = Boolean(
+    config &&
+      (config.targets.length !== 1 ||
+        config.targets.some((target) => target.selection !== 'none' || target.stop))
+  )
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setSupportsTargets(null)
+    void webClient
+      .request<{ available: boolean }>({
+        method: 'GET',
+        url: '/openscript/runner/template-capability',
+        signal: controller.signal,
+      })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setSupportsTargets(data.available === true)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSupportsTargets(false)
+      })
+    return () => controller.abort()
+  }, [mode])
 
   useEffect(() => {
     if (!row || !config || !file) return
+    if (needsTargets && supportsTargets === null) return
     const controller = new AbortController()
     void (async () => {
       try {
@@ -199,8 +284,24 @@ export function DeployParameters({
           throw new Error(
             'The linked entry strategy could not compile. Fix it in the script editor or choose another strategy.'
           )
-        const inputs = templateInputs(config, JSON.parse(built.program))
-        if (!controller.signal.aborted) setChecked({ id: row.id, version: row.version, inputs })
+        const program = JSON.parse(built.program)
+        const quantity = quantityOf(program)
+        try {
+          const managed = needsTargets && supportsTargets === true && mode !== 'live'
+          if (needsTargets && !managed)
+            throw new Error('Managed targets require the Sandbox runner and Analyzer mode.')
+          const inputs = templateInputs(config, program, managed)
+          if (!controller.signal.aborted)
+            setChecked({ id: row.id, version: row.version, inputs, quantity, managed })
+        } catch (cause) {
+          if (!controller.signal.aborted)
+            setChecked({
+              id: row.id,
+              version: row.version,
+              quantity,
+              error: cause instanceof Error ? cause.message : String(cause),
+            })
+        }
       } catch (cause) {
         if (!controller.signal.aborted)
           setChecked({
@@ -211,7 +312,7 @@ export function DeployParameters({
       }
     })()
     return () => controller.abort()
-  }, [row, config, file])
+  }, [row, config, file, needsTargets, supportsTargets, mode])
 
   async function associate() {
     if (!row || !config || !strategies.includes(association)) return
@@ -232,11 +333,25 @@ export function DeployParameters({
   }
 
   async function submit() {
-    if (!config || !file || !compatibility?.inputs || busy) return
+    if (
+      !config ||
+      !file ||
+      !row ||
+      !compatibility?.inputs ||
+      busy ||
+      (needsTargets && (mode === 'live' || !supportsTargets))
+    )
+      return
     setBusy(true)
     setResult(undefined)
     try {
-      const lotSize = (await factsFor(instrument.symbol, instrument.exchange))?.lotSize
+      const { symbol, exchange } = instrument
+      const label = `${exchange}:${symbol}`
+      const facts = await factsFor(symbol, exchange)
+      if (exchange.toUpperCase().endsWith('_INDEX') || facts?.instrumentType === 'index') {
+        throw new Error(`${label} is an index. Select a tradable instrument for deployment.`)
+      }
+      const lotSize = facts?.lotSize
       if (!lotSize || config.quantity % lotSize !== 0) {
         throw new Error(
           lotSize
@@ -244,7 +359,28 @@ export function DeployParameters({
             : 'Instrument lot size could not be verified.'
         )
       }
-      await deploy({ file, ...instrument, inputs: compatibility.inputs })
+      if (
+        (compatibility.managed || (compatibility.inputs.templateRisk && config.units === 'Ticks')) &&
+        !facts?.tickSize
+      ) {
+        throw new Error(
+          `No valid tick size is recorded for ${label}. Select another instrument or refresh the master contracts.`
+        )
+      }
+      if (compatibility.managed) {
+        const index = config.targets.findIndex((target) => target.quantity % lotSize !== 0)
+        if (index !== -1) {
+          throw new Error(
+            `Target ${index + 1} uses ${config.targets[index].quantity} units. For ${label}, every target must use a multiple of ${lotSize} units. Edit the template quantities or select another instrument.`
+          )
+        }
+      }
+      await deploy({
+        file,
+        ...instrument,
+        inputs: compatibility.inputs,
+        ...(compatibility.managed ? { templateId: row.id, templateVersion: row.version } : {}),
+      })
       setResult({ message: 'Deployment saved. Start it from the existing deployment list.' })
     } catch (cause) {
       setResult({ message: cause instanceof Error ? cause.message : String(cause), error: true })
@@ -299,10 +435,18 @@ export function DeployParameters({
                     setRelink(!relink)
                   }}
                 >
-                  Change
+                  Change Entry Strategy
                 </Button>
               )}
             </div>
+            <p className="text-xs text-muted-foreground">
+              Entry strategy quantity{' '}
+              {(compatibility?.quantity?.kind === 'unknown'
+                ? undefined
+                : compatibility?.quantity?.units) ?? '—'}
+              {compatibility?.quantity?.kind === 'input' ? ' (script default)' : ''}
+              {' · '}Selected template quantity {config.quantity}
+            </p>
             {(!file || relink) && (
               <div className="flex flex-wrap items-end gap-2">
                 <label className="grid gap-1 text-xs">
@@ -337,6 +481,11 @@ export function DeployParameters({
                 {compatibility.error}
               </p>
             )}
+            {chartIsIndex && !instrument.symbol && (
+              <p className="text-xs text-muted-foreground">
+                Select a tradable instrument. The current chart shows an index.
+              </p>
+            )}
             <InstrumentPicker
               {...instrument}
               onChange={(next) => {
@@ -367,6 +516,7 @@ export function DeployParameters({
           size="sm"
           disabled={
             !compatibility?.inputs ||
+            (needsTargets && (mode === 'live' || !supportsTargets)) ||
             !instrument.symbol.trim() ||
             !instrument.exchange.trim() ||
             !instrument.interval.trim()

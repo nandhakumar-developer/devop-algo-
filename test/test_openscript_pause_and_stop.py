@@ -452,6 +452,8 @@ def _closing_session(child, broker):
     session.ledger = _Ledger({7: +1})
     session._open = {7}
     session._orders = {7: "ENTRY7"}
+    session._requested_by_order = {}
+    session._filled_by_order = {}
     session._shares = {}
     session.client = broker
     session.engine = SimpleNamespace(OrderFrame=lambda **frame: SimpleNamespace(**frame))

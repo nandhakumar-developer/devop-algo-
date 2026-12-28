@@ -137,6 +137,7 @@ platform already keeps. Stopping is a signal: the loop leaves at the next check.
 
 import argparse
 import json
+import math
 import os
 import re
 import signal
@@ -144,6 +145,7 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 # This file is read two ways: the service starts it as a script, where its own
 # directory is what imports resolve against, and the tests import it as a module
@@ -156,6 +158,7 @@ if str(Path(__file__).resolve().parent.parent) not in sys.path:
 from openscript_host.calendar_reader import CalendarReader  # noqa: E402 - after the path above
 from openscript_host.live_bars import SETTLE_SECONDS as LIVE_BAR_SETTLE  # noqa: E402
 from openscript_host.live_bars import LiveBars  # noqa: E402 - after the path above
+from openscript_host.template_targets import SandboxTemplateClient, TargetCoordinator  # noqa: E402
 from services.openscript_commands import CLOSE  # noqa: E402 - after the path above
 
 # Where the platform stores a trader's scripts, and what it calls the compiled
@@ -268,6 +271,9 @@ PRICE_TYPES = {
 STATUS_WORDS = {
     "complete": "filled",
     "open": "working",
+    "partial": "working",
+    "partially filled": "working",
+    "partially_filled": "working",
     "trigger pending": "triggerPending",
     "rejected": "rejected",
     "cancelled": "cancelled",
@@ -277,6 +283,59 @@ STATUS_WORDS = {
 # The statuses that end an order, in the platform's own words, so the poll can
 # stop asking about one.
 FINISHED = ("complete", "rejected", "cancelled", "canceled")
+
+
+def _reported_quantity(value):
+    """Accept only finite, non-negative whole units reported by the platform."""
+    if isinstance(value, bool):
+        return None
+    try:
+        units = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return int(units) if math.isfinite(units) and units >= 0 and units.is_integer() else None
+
+
+def _reported_execution(data, previous=0):
+    """Return cumulative units and the source's cumulative execution VWAP.
+
+    Sandbox includes filled_quantity even while working and after cancellation.
+    Older live adapters usually omit it; retain their complete-only fallback.
+    A malformed explicit count must never fall back to the requested size.
+    """
+    word = str(data.get("order_status", "")).strip().lower()
+    status = STATUS_WORDS.get(word)
+    if status is None:
+        return None
+    requested = _reported_quantity(data.get("quantity"))
+    explicit = "filled_quantity" in data
+    if explicit:
+        filled = _reported_quantity(data["filled_quantity"])
+    elif status == "filled":
+        filled = requested
+    elif previous:
+        # Once there is fill evidence, a report dropping that evidence cannot
+        # confirm termination. Zero-fill legacy orders still use their status.
+        return None
+    else:
+        filled = 0
+    if filled is None or filled < previous or (requested is not None and filled > requested):
+        return None
+    if status == "filled" and (not filled or (requested is not None and filled != requested)):
+        return None
+    if word not in FINISHED and "pending_quantity" in data:
+        pending = _reported_quantity(data["pending_quantity"])
+        if pending is None or (requested is not None and filled + pending != requested):
+            return None
+    price = None
+    if filled:
+        try:
+            price = float(data.get("average_price"))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(price) or price <= 0:
+            return None
+    return status, filled, price
 
 
 class Refusal(Exception):
@@ -1081,6 +1140,29 @@ class Session:
         self._say_session()
         if self.trading:
             self._begin_ledger(raw)
+        self.targets = None
+        template = os.getenv("OPENSCRIPT_TARGETS")
+        if not template and self.options.script == "buysell_template.oscript":
+            if self._settings().get("externalManaged") is True:
+                raise Refusal("Runner-managed exits require a validated custom template deployment.")
+        if template:
+            try:
+                config = json.loads(template)
+                settings = json.loads(os.getenv("OPENSCRIPT_INPUTS") or "{}")
+                if (not self.trading or self.options.script != config["script"]
+                        or settings.get("tradeQty") != config["quantity"]
+                        or settings.get("externalManaged") is not True):
+                    raise ValueError("Managed target inputs do not match the deployment snapshot")
+                self.targets = TargetCoordinator(config, {
+                    **self.instrument, "pointValue": ((self._facts or {}).get("instrument") or {}).get("pointValue"),
+                })
+                self.client = SandboxTemplateClient(client, options.strategy_name)
+                checked = self.client.request("check")
+                if checked.get("status") != "success":
+                    raise ValueError(checked.get("message", "Sandbox reconciliation is unavailable"))
+                self.targets.set_journal(options.strategy_name)
+            except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
+                raise Refusal(f"Managed template refused: {error}") from error
 
         self.declared_unconfirmed = bool(raw["meta"].get("onUnconfirmed"))
         self._said_unconfirmed = False
@@ -1104,6 +1186,8 @@ class Session:
         self._sending = False
         #: The order the platform gave each intent, and the intents still moving.
         self._orders: dict[int, str] = {}
+        self._requested_by_order: dict[str, int] = {}
+        self._filled_by_order: dict[str, tuple[int, float]] = {}
         #: For an intent whose order it shares with another, the part of that
         #: order which is its own: (already allocated before it, its own size).
         #: Absent for an intent that got an order to itself, which is most of
@@ -1669,6 +1753,8 @@ class Session:
         does not finish, or cannot be read, leaves the run running, for the same
         reason a close that does not fill does: its fill may still come.
         """
+        if getattr(self, "targets", None) is not None:
+            return self._flatten_targets(wait_seconds)
         until = time.time() + wait_seconds
         if not self._finish_working_orders(until):
             return False
@@ -2202,10 +2288,118 @@ class Session:
                 self._moving_time = None
                 self._moving_mark = None
                 self._moving_updates = 0
-            if self.trading and self._sending and result.applied:
-                if self._place(result.applied, index, candle.time) is not None:
+            if self.trading and self._sending:
+                if self.targets is not None:
+                    self._target_bar(result.applied, index, candle)
+                elif result.applied and self._place(result.applied, index, candle.time) is not None:
                     return EXIT_DIAGNOSTIC
         return None
+
+    def _target_bar(self, effects, index, candle):
+        targets = self.targets
+        if any(effect.name == "close" for effect in effects):
+            targets.close_requested = True
+        if targets.close_requested:
+            self._continue_target_close(index, candle.time)
+            return
+        if targets.pending or targets.halted:
+            return
+        if targets.quantity:
+            report = self.client.request("reconcile", expected=int(self._position()))
+            if report.get("status") != "success":
+                targets.halted = targets.uncertain = True
+                say("Managed orders suspended: the Sandbox position could not be reconciled.")
+                return
+            hit = targets.triggered(candle.close)
+            if hit is not None:
+                self._send_target_exit(hit, index, candle.time)
+            else:
+                self._persist_targets()
+            return
+        if not effects:
+            return
+        if len(effects) != 1 or effects[0].name not in ("buy", "sell"):
+            targets.halted = True
+            say("Managed template refused an unsupported script order. Nothing was sent.")
+            return
+        targets.reset(1 if effects[0].name == "buy" else -1)
+        self._send_target_order(effects, index, candle.time, closing=False)
+
+    def _send_target_order(self, effects, index, when, *, closing, flattening=False):
+        targets = self.targets
+        targets.uncertain = True
+        if not self._persist_targets():
+            return
+        self.client.expected = int(self._position())
+        before = set(self._open)
+        refusal = self._place(effects, index, when)
+        new = self._open - before
+        if refusal is not None or len(new) != 1 or not self._orders.get(next(iter(new))):
+            # An HTTP failure may mean the order was accepted without a reply.
+            # Do not retry or release a possibly live reservation automatically.
+            targets.halted = targets.uncertain = True
+            say("Managed orders suspended. Reconcile the Sandbox orderbook before continuing.")
+            return
+        intent = next(iter(new))
+        order_id = self._orders[intent]
+        targets.pending = {"id": order_id, "closing": closing, "flattening": flattening,
+                           "filled": 0, "cancel_sent": False}
+        targets.uncertain = False
+        if closing:
+            for row in targets.targets:
+                if row.reserved:
+                    row.order_id, row.status = order_id, "working"
+        self._persist_targets()
+
+    def _persist_targets(self):
+        try:
+            self.targets.persist()
+        except (OSError, ValueError) as error:
+            self.targets.halted = self.targets.uncertain = True
+            say(f"Managed orders suspended: target state could not be recorded ({error}).")
+            return False
+        return True
+
+    def _send_target_exit(self, target, index, when, *, flattening=False):
+        units = self.targets.reserve(target)
+        if not units:
+            return
+        effect = SimpleNamespace(name="close", arguments=[None, units],
+                                 position=SimpleNamespace(line=1, column=1))
+        self._send_target_order([effect], index, when, closing=True, flattening=flattening)
+
+    def _continue_target_close(self, index, when):
+        targets = self.targets
+        pending = targets.pending
+        if pending:
+            if not pending["flattening"] and not pending["cancel_sent"]:
+                result = self.client.cancelorder(order_id=pending["id"], strategy=self.options.strategy_name)
+                pending["cancel_sent"] = result.get("status") == "success"
+            return False
+        if targets.halted:
+            return False
+        if targets.quantity:
+            self._send_target_exit(None, index, when, flattening=True)
+            return False
+        targets.close_requested = False
+        return self._position() == 0
+
+    def _flatten_targets(self, wait_seconds):
+        if self.targets.uncertain:
+            say("Managed close refused: an order or position remains uncertain in the Sandbox.")
+            return False
+        self.targets.halted = False
+        self.targets.close_requested = True
+        until = time.time() + wait_seconds
+        while time.time() < until:
+            self._fold()
+            if self._continue_target_close(len(self._times), time.time() * 1000):
+                return True
+            if self.targets.halted:
+                break
+            time.sleep(0.5)
+        say("Managed Sandbox close is unconfirmed. Review the orderbook and remaining position.")
+        return False
 
     # -- orders -------------------------------------------------------------
 
@@ -2584,6 +2778,7 @@ class Session:
                 return False
 
         order_id = str(answered.get("orderid", ""))
+        self._requested_by_order[order_id] = int(quantity)
         for at, one in enumerate(covering or [intent]):
             self._orders[one.intent_id] = order_id
             self._open.add(one.intent_id)
@@ -2674,14 +2869,17 @@ class Session:
         A frame is cumulative: it restates the whole life of one order rather than
         what changed since the last one, which is what makes a repeat harmless.
         """
+        reports = {}
         for intent_id in sorted(self._open):
             order_id = self._orders.get(intent_id)
             if not order_id:
                 continue
-            frame = self._frame_for(intent_id, order_id)
-            if frame is None:
+            if order_id not in reports:
+                reports[order_id] = self._read_execution(order_id)
+            report = reports[order_id]
+            if report is None:
                 continue
-            self.ledger.deliver(frame)
+            self.ledger.deliver(self._frame_for(intent_id, order_id, report))
 
         for outcome in self.ledger.settle():
             if outcome.refused:
@@ -2691,9 +2889,34 @@ class Session:
                     f"Order {outcome.intent_id} reported a fill after it had already finished: "
                     f"{outcome.event}."
                 )
+        targets = getattr(self, "targets", None)
+        if targets is not None and targets.pending:
+            pending = targets.pending
+            report = reports.get(pending["id"])
+            if report is not None:
+                status, cumulative, price = report
+                delta = cumulative - pending["filled"]
+                pending["filled"] = cumulative
+                try:
+                    if delta:
+                        if pending["closing"]:
+                            targets.exit_fill(delta)
+                        else:
+                            targets.entry_fill(delta, price)
+                    if status in ("filled", "cancelled", "rejected"):
+                        targets.release(status)
+                        if status == "rejected":
+                            targets.halted = True
+                    if self._position() != targets.quantity * targets.side:
+                        raise ValueError("The ledger and target allocations disagree")
+                except (TypeError, ValueError) as error:
+                    targets.halted = targets.uncertain = True
+                    say(f"Managed orders suspended: {error}")
+                if delta or status in ("filled", "cancelled", "rejected"):
+                    self._persist_targets()
 
-    def _frame_for(self, intent_id: int, order_id: str):
-        """One order's state, as a frame, or nothing when it could not be read."""
+    def _read_execution(self, order_id: str):
+        """Read one broker order once, even when several intents share it."""
         try:
             answered = self.client.orderstatus(
                 order_id=order_id, strategy=self.options.strategy_name
@@ -2708,22 +2931,35 @@ class Session:
         if not isinstance(data, dict):
             return None
 
-        word = str(data.get("order_status", "")).strip().lower()
-        status = STATUS_WORDS.get(word)
-        if status is None:
+        echoed = data.get("orderid")
+        if echoed is not None and str(echoed) != order_id:
             return None
+        previous_units, previous_average = self._filled_by_order.get(order_id, (0, 0.0))
+        report = _reported_execution(data, previous_units)
+        if report is None:
+            return None
+        status, filled, average = report
+        requested = self._requested_by_order.get(order_id)
+        if requested is not None and (
+            filled > requested or (status == "filled" and filled != requested)
+        ):
+            return None
+        execution_price = None
+        if filled > previous_units:
+            # Python's ledger settles the newly filled units at the frame's
+            # price, even though that field is named avg_fill_price. Passing
+            # the cumulative VWAP again would reprice the earlier fills.
+            execution_price = (
+                filled * average - previous_units * previous_average
+            ) / (filled - previous_units)
+            if not math.isfinite(execution_price) or execution_price <= 0:
+                return None
+            self._filled_by_order[order_id] = (filled, average)
+        return status, filled, execution_price
 
-        # The order book carries the quantity the order was sent for and the
-        # average price it traded at. It does not carry a running filled quantity,
-        # so a finished order counts as filled for its whole quantity and one
-        # still working counts as nothing filled yet. A partial fill on a working
-        # order is therefore invisible until the order finishes.
-        filled = 0.0
-        price = None
-        if status == "filled":
-            filled = float(data.get("quantity", 0) or 0)
-            raw_price = data.get("average_price")
-            price = float(raw_price) if raw_price else None
+    def _frame_for(self, intent_id: int, order_id: str, report):
+        """Convert an execution report into the engine's cumulative frame."""
+        status, filled, price = report
 
         # **An order this intent shares with another gives it only its own part.**
         # A reversal is sent as one order and the engine holds it as two, so the
@@ -2731,18 +2967,15 @@ class Session:
         # what actually traded and leave the run believing it holds double.
         #
         # Handed out in the order the intents were sent: everything before this
-        # one fills first, then this one, up to what it asked for. A whole fill
-        # gives each exactly its own size, which is every fill this platform
-        # reports, since a working order's partial fill is invisible until it
-        # finishes. A short fill would settle the earlier intent and leave the
-        # later one open, which is the truthful reading of one order that only
-        # partly traded.
+        # one fills first, then this one, up to what it asked for. If several
+        # shares move in one poll, they use the same average for that increment.
+        # The aggregate report does not identify the individual executions.
         share = self._shares.get(intent_id)
         if share is not None:
             before, own = share
             filled = float(max(0.0, min(float(own), filled - float(before))))
 
-        if word in FINISHED:
+        if status in ("filled", "rejected", "cancelled"):
             self._open.discard(intent_id)
 
         return self.engine.OrderFrame(

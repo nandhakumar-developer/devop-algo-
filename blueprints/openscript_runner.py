@@ -152,7 +152,7 @@ def _names_something(given: str) -> bool:
 # purpose: every field a run needs is here, and a field a caller invents is
 # refused by name rather than dropped, which is what keeps an imagined switch to
 # live from looking like it worked.
-SETTINGS_FIELDS = ("symbol", "exchange", "interval", "product", "inputs", "deployment")
+SETTINGS_FIELDS = ("symbol", "exchange", "interval", "product", "inputs", "deployment", "template_id", "template_version")
 
 # The most logs one answer names. A script run every day for a year has that
 # many files, and a status page needs the recent ones rather than all of them.
@@ -963,6 +963,15 @@ def get_settings(filename):
     )
 
 
+@openscript_runner_bp.get("/template-capability")
+@check_session_validity
+def template_capability():
+    from database.settings_db import get_analyze_mode
+    from services.openscript_runner_service import RUNNER_SCRIPT, runner_program_path
+
+    return jsonify(available=runner_program_path() == RUNNER_SCRIPT.resolve() and get_analyze_mode())
+
+
 @openscript_runner_bp.route("/config/<path:filename>", methods=["POST"])
 @check_session_validity
 def set_settings(filename):
@@ -1015,7 +1024,7 @@ def set_settings(filename):
         ), 400
 
     for field in SETTINGS_FIELDS:
-        if field == "inputs":
+        if field in ("inputs", "template_version"):
             continue
         value = body.get(field)
         if value is not None and not isinstance(value, str):
@@ -1037,6 +1046,15 @@ def set_settings(filename):
             }
         ), 400
 
+    template_version = body.get("template_version")
+    if template_version is not None and (type(template_version) is not int or not body.get("template_id")):
+        return jsonify(status="error", message="Invalid strategy template version"), 400
+    if body.get("template_id") and body.get("deployment"):
+        from services.openscript_runner_service import is_starting
+
+        if is_running(body["deployment"]) or is_starting(body["deployment"]):
+            return jsonify(status="error", message="Stop the managed deployment before changing its snapshot"), 409
+
     ok, message = write_run_config(
         filename,
         symbol=body.get("symbol") or "",
@@ -1046,6 +1064,7 @@ def set_settings(filename):
         user_id=session.get("user"),
         inputs=body.get("inputs"),
         deployment=body.get("deployment") or "",
+        **({"template_id": body["template_id"], "template_version": template_version} if body.get("template_id") else {}),
     )
     if not ok:
         return jsonify({"status": "error", "message": message}), 400

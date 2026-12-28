@@ -2,6 +2,9 @@ from flask import Blueprint
 from flask_restx import Api
 
 api_v1_bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
+from .openscript_targets import template_order
+
+api_v1_bp.add_url_rule("/openscript-template-order", view_func=template_order, methods=["POST"])
 api = Api(
     api_v1_bp,
     version="1.0",

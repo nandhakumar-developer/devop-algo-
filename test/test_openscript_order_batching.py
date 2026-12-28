@@ -45,6 +45,8 @@ def session():
     """A session with only the bookkeeping these tests touch."""
     held = object.__new__(runner.Session)
     held._orders = {}
+    held._requested_by_order = {}
+    held._filled_by_order = {}
     held._open = set()
     held._shares = {}
     return held
@@ -172,18 +174,28 @@ def test_an_ordinary_bar_is_unchanged(session):
 def filled(session, intent_id, order_quantity, price=2111.1):
     """The frame the runner builds for one intent of a shared order."""
     session.engine = SimpleNamespace(OrderFrame=lambda **fields: fields)
+    return session._frame_for(intent_id, "ORDER-1", ("filled", order_quantity, price))
+
+
+def test_working_and_cancelled_orders_keep_reported_fills(session):
     session.options = SimpleNamespace(strategy_name="openscript_probe")
-    session.client = SimpleNamespace(
-        orderstatus=lambda order_id, strategy: {
-            "status": "success",
-            "data": {
-                "order_status": "complete",
-                "quantity": order_quantity,
-                "average_price": price,
-            },
-        }
-    )
-    return session._frame_for(intent_id, "ORDER-1")
+    report = {
+        "orderid": "ORDER-1",
+        "order_status": "open",
+        "quantity": 3,
+        "filled_quantity": 1,
+        "pending_quantity": 2,
+        "average_price": 100,
+    }
+    session.client = SimpleNamespace(orderstatus=lambda **_: {"status": "success", "data": report})
+    session._requested_by_order["ORDER-1"] = 3
+    assert session._read_execution("ORDER-1") == ("working", 1, 100)
+    assert session._read_execution("ORDER-1") == ("working", 1, None)
+    report.update(order_status="complete", filled_quantity=1, pending_quantity=0)
+    assert session._read_execution("ORDER-1") is None
+    report.update(order_status="cancelled", filled_quantity=2, average_price=101)
+    assert session._read_execution("ORDER-1") == ("cancelled", 2, 102)
+    assert session._filled_by_order["ORDER-1"] == (2, 101)
 
 
 def test_each_intent_gets_its_own_part_of_a_shared_order(session):

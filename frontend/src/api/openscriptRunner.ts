@@ -57,6 +57,8 @@ export interface RunningStrategy {
 
 /** One deployment: a script, what it runs on, and how it is configured. */
 export interface RunSettings {
+  templateId?: string
+  templateVersion?: number
   /**
    * The id this deployment is known by, absent on one being created.
    *
@@ -231,6 +233,9 @@ export async function saveSettings(settings: RunSettings): Promise<void> {
       // the previous ones and run the strategy on settings the trader has just
       // removed from the screen in front of them.
       inputs: settings.inputs ?? {},
+      ...(settings.templateId
+        ? { template_id: settings.templateId, template_version: settings.templateVersion }
+        : {}),
       // Absent on a new deployment, which is what tells the server to mint an
       // id rather than take over the one a removed deployment had.
       ...(settings.deployment ? { deployment: settings.deployment } : {}),
